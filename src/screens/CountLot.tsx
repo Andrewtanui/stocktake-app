@@ -14,6 +14,7 @@ import {
   site,
   type Lot,
 } from "../data/repository";
+import { hasLayout } from "../shared/sections";
 import { useStore } from "../data/store";
 import type { PackType, SiteCode, StockCategory, VarianceReason } from "../data/types";
 import { ActionBar, Notice, PageHead, Pill, Segmented, Stepper, n } from "../ui/kit";
@@ -57,7 +58,7 @@ export default function CountLot({
   const mine = store.entry(code, stack, batch);
   const theirs = store.entriesAt(code, stack).find((e) => e.batch === batch && e.by !== store.me);
   const countedElsewhere = store.otherCounts(outturn, code, stack);
-  const xbsElsewhere = lot ? elsewhere(lot.head).filter((x) => !(x.wh === code && (code !== "IBR" || x.z === stack))) : [];
+  const xbsElsewhere = lot ? elsewhere(lot.head).filter((x) => !(x.wh === code && (!hasLayout(code) || x.z === stack))) : [];
 
   const [grade, setGrade] = useState(mine?.grade ?? lot?.head.i ?? "AA");
   // Bag size: pre-selected from how XBS packs this lot (no warning shown).
@@ -150,7 +151,7 @@ export default function CountLot({
       )}
       {xbsElsewhere.length > 0 && (
         <Notice tone="warn" icon={<Shuffle size={18} />} title="Split lot">
-          This outturn is also at {[...new Set(xbsElsewhere.map((x) => `${site(x.wh).short}${x.wh === "IBR" ? " " + x.z : ""}`))].slice(0, 3).join(", ")}. Count
+          This outturn is also at {[...new Set(xbsElsewhere.map((x) => `${site(x.wh).short}${hasLayout(x.wh) ? " " + x.z : ""}`))].slice(0, 3).join(", ")}. Count
           only the bags here.
         </Notice>
       )}

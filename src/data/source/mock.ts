@@ -14,10 +14,12 @@ const REFERENCE: Reference = {
     type: "Monthly stock take",
     countDate: "Mon 2 Mar 2026",
     snapshot: "XBS stock imported 2 Mar 2026, 08:52",
-    sites: ["IBR", "AGL", "KPCU", "MAXA", "MCF", "KCCE"],
+    sites: ["IBR", "IBM", "AGL", "KPCU", "MAXA", "MCF", "KCCE"],
   },
   sites: [
     { code: "IBR", name: "Ibero Export Warehouse", short: "Ibero", thirdParty: false, manualEntry: true },
+    // Second Ibero building (same compound and team); no stock yet, so its floor map is all empty bays.
+    { code: "IBM", name: "Ibero Mill Export", short: "Mill Export", thirdParty: false, manualEntry: true },
     { code: "AGL", name: "AGL", short: "AGL", thirdParty: true, manualEntry: false },
     { code: "KPCU", name: "New KPCU", short: "New KPCU", thirdParty: true, manualEntry: false },
     { code: "MAXA", name: "Maxa Africa Logistics", short: "Maxa", thirdParty: true, manualEntry: false },
@@ -33,6 +35,7 @@ const REFERENCE: Reference = {
   // stacks between C and D or E and F belong to other counters. Plus a third-party site.
   assignments: [
     { site: "IBR", rows: ["D", "E"], sections: ["D", "E", "D/E"], label: "Ibero rows D and E; between D and E" },
+    { site: "IBM", rows: ["D"], sections: ["D15-19"], label: "Mill Export row D, bays 15–19" },
     { site: "AGL", rows: [], sections: [], label: "AGL" },
     // Nothing recorded here yet: shows "Nothing to count here".
     { site: "KCCE", rows: [], sections: [], label: "KCCE" },

@@ -1,26 +1,27 @@
 import { useState } from "react";
 import { Lock, MapPin, PackageSearch, Search, TriangleAlert } from "lucide-react";
 import { useNav } from "../App";
-import { allLines, closestOutturn, groupByBatch, iberoAssignment, iberoLocationsOf, isMyStack, linesAt, locationCode, site, zoneWords, type Lot } from "../data/repository";
+import { allLines, closestOutturn, groupByBatch, iberoLocationsOf, isMyStack, layoutAssignments, layoutHint, layoutSites, linesAt, locationCode, site, stackSite, zoneWords, type Lot } from "../data/repository";
 import { useStore } from "../data/store";
 import { Code, Notice, PageHead, Pill, Row, Section, Stepper } from "../ui/kit";
 
-// Outturn-first counting, as on the old count sheets (outturn → location → level):
+// Outturn-first counting, as on the old count sheets (outturn → bay → zone):
 // read the tag, type the outturn, say where it is, then count it blind.
 // XBS locations are offered as suggestions — they say nothing about quantities.
 
-export default function CountOutturn() {
+/** `where`: a bay picked on the floor map (an empty one), filled in as the location. */
+export default function CountOutturn({ where: bay = "" }: { where?: string }) {
   const go = useNav();
   const store = useStore();
   const s = site("IBR");
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState<{ lot?: Lot; outturn: string } | null>(null);
-  const [where, setWhere] = useState("");
-  const [level, setLevel] = useState(1);
+  const [where, setWhere] = useState(bay);
+  const [zone, setZone] = useState(1);
 
   const t = q.trim().toUpperCase().replace(/\s+/g, "");
-  // Manual entry off: only lots XBS holds at Ibero can be picked.
-  const pool = groupByBatch(s.manualEntry ? allLines() : linesAt("IBR"));
+  // Manual entry off: only lots XBS holds in Ibero's buildings can be picked.
+  const pool = groupByBatch(s.manualEntry ? allLines() : layoutSites().flatMap((x) => linesAt(x.code)));
   const matches = t.length >= 2 ? pool.filter((l) => l.head.o.includes(t) || (l.head.g ?? "").toUpperCase().includes(t)).slice(0, 8) : [];
   const exact = pool.some((l) => l.head.o === t);
   // Only once nothing matches what's typed, so it doesn't nag mid-typing.
@@ -29,18 +30,18 @@ export default function CountOutturn() {
 
   const count = (stack: string) => {
     if (!picked) return;
-    go({ tab: "count", view: "lot", site: "IBR", stack, batch: picked.lot?.batch ?? "FOUND:" + picked.outturn, from: "find" });
+    go({ tab: "count", view: "lot", site: stackSite(stack), stack, batch: picked.lot?.batch ?? "FOUND:" + picked.outturn, from: "find" });
   };
 
   /* ---------- step 2: where is it? ---------- */
   if (picked) {
     const known = picked.lot ? iberoLocationsOf(picked.lot) : [];
-    const typed = where.trim() ? locationCode(where, level) : null;
-    const state = (stack: string) => store.stackState("IBR", stack)?.state;
+    const typed = where.trim() ? locationCode(where, zone) : null;
+    const state = (stack: string) => store.stackState(stackSite(stack), stack)?.state;
     const closed = (stack: string) => state(stack) === "submitted" || state(stack) === "approved";
-    const counted = (stack: string) => !!picked.lot && !!store.entry("IBR", stack, picked.lot.batch);
+    const counted = (stack: string) => !!picked.lot && !!store.entry(stackSite(stack), stack, picked.lot.batch);
     const outside = (stack: string) => !isMyStack(stack);
-    const area = iberoAssignment()?.label.replace(/^\S+ /, "") ?? "none at Ibero";
+    const area = layoutAssignments().map((a) => a.label).join("; ") || "none at Ibero";
 
     return (
       <div className="page">
@@ -86,13 +87,13 @@ export default function CountOutturn() {
                 className="input code"
                 value={where}
                 onChange={(e) => setWhere(e.target.value)}
-                placeholder="e.g. D-05, D5, A/B-14 or D2/3"
+                placeholder={layoutSites().length > 1 ? "e.g. D-05, D5, A/B-14, D2/3 or D17" : "e.g. D-05, D5, A/B-14 or D2/3"}
                 autoComplete="off"
                 spellCheck={false}
               />
             </label>
-            <Stepper id="level" size="md" label="Level" value={level} onChange={(v) => setLevel(Math.max(1, Math.round(v)))} />
-            {where.trim() && !typed && <p className="hint hint-warn">Type a row A–G and a bay 1–14, e.g. D5 or A/B-14.</p>}
+            <Stepper id="zone" size="md" label="Zone" value={zone} onChange={(v) => setZone(Math.max(1, Math.round(v)))} />
+            {where.trim() && !typed && <p className="hint hint-warn">Not a location in XBS. Type {layoutHint()}, e.g. D5 or A/B-14, and a zone 1–18.</p>}
             {typed && (
               <p className="hint">
                 <MapPin size={15} aria-hidden /> {zoneWords(typed)} — <Code>{typed}</Code>

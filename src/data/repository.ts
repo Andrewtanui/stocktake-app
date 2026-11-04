@@ -4,7 +4,7 @@
 // the JSON or call Dataverse directly.
 
 import { defaultPackCode } from "../shared/count-rules";
-import { parseSection, zoneInSections } from "../shared/sections";
+import { hasLayout, layoutOf, parseSection, parseZone, zoneFits, zoneInSections, zoneSite } from "../shared/sections";
 import type {
   Assignment,
   PackType,
@@ -43,10 +43,23 @@ export function setReference(r: Reference) {
 
 /* ---------- my areas ---------- */
 
-/** My Ibero assignment, if I count at Ibero. */
-export const iberoAssignment = () => ASSIGNMENTS.find((a) => a.site === "IBR");
+/*
+ * Ibero has two buildings in one compound, each with its own floor plan (src/shared/sections.ts):
+ * the Export Warehouse (IBR) and Mill Export (IBM). One count team covers both, so a counter can
+ * have sections in each. Location codes don't overlap between them (bays 1–14 vs 15–24), so a stack's
+ * building is read from its code.
+ */
+
+/** My assignments in Ibero's buildings, Export Warehouse first. */
+export const layoutAssignments = () => ASSIGNMENTS.filter((a) => hasLayout(a.site));
+/** My Ibero assignment in this building, or in the first one I count in. */
+export const iberoAssignment = (s?: SiteCode) => (s ? ASSIGNMENTS.find((a) => a.site === s) : layoutAssignments()[0]);
 /** Third-party sites I'm assigned to. */
-export const mySites = () => ASSIGNMENTS.filter((a) => a.site !== "IBR").map((a) => a.site);
+export const mySites = () => ASSIGNMENTS.filter((a) => !hasLayout(a.site)).map((a) => a.site);
+/** Ibero buildings set up in this environment (Mill Export only once its site exists). */
+export const layoutSites = () => SITES.filter((x) => hasLayout(x.code));
+/** The Ibero building a stack is in, from its zone code. */
+export const stackSite = (z: string): SiteCode => (zoneSite(z) as SiteCode | undefined) ?? "IBR";
 /** "Ibero row D, bays 1–7 · AGL whole site" */
 export const myAreaWords = () => ASSIGNMENTS.map((a) => a.label).join(" · ");
 
@@ -56,30 +69,31 @@ export const myAreaWords = () => ASSIGNMENTS.map((a) => a.label).join(" · ");
  * counter. Older assignments by whole rows show it to the counters of both rows.
  */
 export function isMyStack(z: string) {
-  const a = iberoAssignment();
+  const at = stackSite(z);
+  const a = iberoAssignment(at);
   if (!a) return false;
-  return a.sections.length ? zoneInSections(z, a.sections) : zoneRows(z).some((r) => a.rows.includes(r));
+  return a.sections.length ? zoneInSections(z, a.sections, at) : zoneRows(z).some((r) => a.rows.includes(r));
 }
 
 /** Is this floor-map bay in my area (stacks between rows are marked through isMyStack)? */
-export function isMyBay(row: string, bay: number) {
-  const a = iberoAssignment();
+export function isMyBay(row: string, bay: number, at: SiteCode = "IBR") {
+  const a = iberoAssignment(at);
   if (!a) return false;
   if (!a.sections.length) return a.rows.includes(row);
   return a.sections.some((t) => {
-    const s = parseSection(t);
+    const s = parseSection(t, at);
     return !!s && !s.between && s.row === row && bay >= s.bayFrom && bay <= s.bayTo;
   });
 }
 
-/** Rows I count in (highlighted on the floor map). */
-export const myRows = () => iberoAssignment()?.rows ?? [];
+/** Rows I count in, in this building (highlighted on the floor map). */
+export const myRows = (at: SiteCode = "IBR") => iberoAssignment(at)?.rows ?? [];
 
 export const site = (c: SiteCode) => SITES.find((s) => s.code === c)!;
 
 export const allLines = () => lines;
 export const linesAt = (wh: SiteCode) => lines.filter((l) => l.wh === wh);
-export const linesInZone = (zone: string) => lines.filter((l) => l.wh === "IBR" && l.z === zone);
+export const linesInZone = (zone: string) => lines.filter((l) => hasLayout(l.wh) && l.z === zone);
 export const linesForOutturn = (o: string) => lines.filter((l) => l.o === o);
 
 export const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
@@ -123,26 +137,16 @@ export const REASONS: VarianceReason[] = [
 
 /* ---------- locations ---------- */
 
-const ZONE_RE = /^([A-G])(?:\/([A-G]))?-(\d{2})(?:\/(\d{2}))?-(\d+)$/;
-const ROWS = "ABCDEFG";
-
-/**
- * XBS stack code, e.g. "D-02/03-4" = row D, bays 2–3, level 4;
- * "A/B-14-1" = a stack between rows A and B, bay 14, level 1.
- */
-export function parseZone(z: string) {
-  const m = z.match(ZONE_RE);
-  if (!m) return null;
-  const row = m[1];
-  const rowTo = m[2] ?? row;
-  return { row, rowTo, between: rowTo !== row, bay: +m[3], bayTo: m[4] ? +m[4] : +m[3], level: +m[5] };
-}
+// Location code (XBS's "Zone" column), e.g. "D-02/03-4" = row D, bays 2–3, zone 4; "A/B-14-1" = a
+// stack between rows A and B, bay 14, zone 1. Words and parsing are shared with the Hub (src/shared/sections.ts).
+export { parseZone };
 
 /** Every row a stack touches (one, or two when it sits between rows). */
 export function zoneRows(z: string) {
   const p = parseZone(z);
   if (!p) return [];
-  return ROWS.slice(ROWS.indexOf(p.row), ROWS.indexOf(p.rowTo) + 1).split("");
+  const rows = layoutOf(stackSite(z)).rows;
+  return rows.slice(rows.indexOf(p.row), rows.indexOf(p.rowTo) + 1).split("");
 }
 
 export function zoneWords(z: string) {
@@ -150,59 +154,78 @@ export function zoneWords(z: string) {
   if (!p) return z;
   const rows = p.between ? `Between rows ${p.row} and ${p.rowTo}` : `Row ${p.row}`;
   const bays = p.bayTo !== p.bay ? `bays ${p.bay}–${p.bayTo}` : `bay ${p.bay}`;
-  return `${rows} · ${bays} · level ${p.level}`;
+  // Name the building only for Mill Export, so the Export Warehouse reads as before.
+  const at = stackSite(z);
+  const building = at !== "IBR" && SITES.some((x) => x.code === at) ? `${site(at).short} · ` : "";
+  return `${building}${rows} · ${bays} · zone ${p.zone}`;
+}
+
+/** "a row A–G and a bay 1–14" (both buildings' ranges once Mill Export is set up). */
+export function layoutHint(at?: SiteCode) {
+  const ls = at ? [at] : layoutSites().map((x) => x.code);
+  return ls
+    .map((c) => {
+      const l = layoutOf(c);
+      const where = ls.length > 1 ? ` (${site(c).short})` : "";
+      return `a row ${l.rows[0]}–${l.rows[l.rows.length - 1]} and a bay ${l.bayFrom}–${l.bayTo}${where}`;
+    })
+    .join(", or ");
 }
 
 /**
- * Reads a location however the counter types it. Monthly count sheets use
- * "D-05" (row letter + bay 1–14); 100% count sheets use grid codes like "D005".
- * Both, plus "D5", "d 05" and "D-05-1", resolve to the same row and bay.
+ * Reads a bay however the counter types it, in one building. Monthly count sheets use "D-05"
+ * (row letter + bay); 100% count sheets use grid codes like "D005". Both, plus "D5", "d 05" and
+ * "D-05-1", resolve to the same row and bay.
  */
-export function readLocation(input: string): { row: string; bay: number } | null {
+export function readLocation(input: string, at: SiteCode = "IBR"): { row: string; bay: number } | null {
   // Also takes between-row and multi-bay forms ("A/B-14", "D2/3"); it goes to the first row and bay.
-  const m = input.trim().toUpperCase().match(/^([A-G])(?:\s*\/\s*[A-G])?\s*-?\s*0*(\d{1,2})(?:\s*\/\s*\d{1,2})?(?:\s*-\s*\d+)?$/);
+  const m = input.trim().toUpperCase().match(/^([A-Z])(?:\s*\/\s*[A-Z])?\s*-?\s*0*(\d{1,2})(?:\s*\/\s*\d{1,2})?(?:\s*-\s*\d+)?$/);
   if (!m) return null;
+  const l = layoutOf(at);
   const bay = +m[2];
-  if (bay < 1 || bay > 14) return null;
+  if (!l.rows.includes(m[1]) || bay < l.bayFrom || bay > l.bayTo) return null;
   return { row: m[1], bay };
 }
 /**
- * Builds the XBS stack code from where a counter says an outturn is: a full code
- * ("D-05-1", "A/B-14-1"), or a bay ("D5", "D-05", "A/B-14", "D2/3") plus a level.
+ * Builds the location code from where a counter says an outturn is: a full code ("D-05-1",
+ * "A/B-14-1"), or a bay ("D5", "D-05", "A/B-14", "D2/3") plus a zone. Only real locations are
+ * accepted: the code must fit one of Ibero's floor plans (rows, bays, zones 1–18), so a typo
+ * like "D-05/07" or zone 25 is caught here rather than at the reconciliation.
  */
-export function locationCode(input: string, level: number): string | null {
+export function locationCode(input: string, zone: number): string | null {
   const t = input.trim().toUpperCase().replace(/\s+/g, "");
-  if (parseZone(t)) return t;
-  const m = t.match(/^([A-G])(?:\/([A-G]))?-?0*(\d{1,2})(?:\/0*(\d{1,2}))?$/);
-  if (!m || level < 1) return null;
-  const bay = +m[3];
-  const bayTo = m[4] ? +m[4] : undefined;
-  if (bay < 1 || bay > 14 || (bayTo !== undefined && (bayTo < 1 || bayTo > 14))) return null;
+  const fits = (z: string) => layoutSites().some((x) => zoneFits(z, x.code));
+  if (parseZone(t)) return fits(t) ? t : null;
+  const m = t.match(/^([A-Z])(?:\/([A-Z]))?-?0*(\d{1,2})(?:\/0*(\d{1,2}))?$/);
+  if (!m || zone < 1) return null;
   const pad = (b: number) => String(b).padStart(2, "0");
-  return `${m[1]}${m[2] ? "/" + m[2] : ""}-${pad(bay)}${bayTo ? "/" + pad(bayTo) : ""}-${level}`;
+  const code = `${m[1]}${m[2] ? "/" + m[2] : ""}-${pad(+m[3])}${m[4] ? "/" + pad(+m[4]) : ""}-${zone}`;
+  return fits(code) ? code : null;
 }
 
 /** Ibero stacks where XBS has this lot (no quantities — counting is blind). */
-export const iberoLocationsOf = (lot: Lot) => [...new Set(lot.parts.filter((p) => p.wh === "IBR" && p.z && parseZone(p.z)).map((p) => p.z!))].sort();
+export const iberoLocationsOf = (lot: Lot) => [...new Set(lot.parts.filter((p) => hasLayout(p.wh) && p.z && zoneFits(p.z, p.wh)).map((p) => p.z!))].sort();
 
 export const bayCode = (row: string, bay: number) => `${row}-${String(bay).padStart(2, "0")}`;
 export const gridCode = (row: string, bay: number) => `${row}${String(bay).padStart(3, "0")}`;
 
-export function iberoGrid(): ZoneCell[] {
+/** One building's floor map: every bay of its layout, with the stacks XBS has stock on. */
+export function iberoGrid(at: SiteCode = "IBR"): ZoneCell[] {
+  const l = layoutOf(at);
   const cells = new Map<string, ZoneCell>();
-  for (const r of ROWS)
-    for (let b = 1; b <= 14; b++) cells.set(r + b, { row: r, bay: b, zones: [], bags: 0 });
+  for (const r of l.rows)
+    for (let b = l.bayFrom; b <= l.bayTo; b++) cells.set(r + b, { row: r, bay: b, zones: [], bags: 0 });
   // A stack shows in every bay it covers, including both rows when it sits between them.
-  for (const l of linesAt("IBR")) {
-    const p = l.z && parseZone(l.z);
+  for (const x of linesAt(at)) {
+    const p = x.z && zoneFits(x.z, at) ? parseZone(x.z) : null;
     if (!p) continue;
-    const rows = zoneRows(l.z!);
+    const rows = zoneRows(x.z!);
     for (const r of rows)
       for (let b = p.bay; b <= p.bayTo; b++) {
         const c = cells.get(r + b);
         if (!c) continue;
-        if (!c.zones.includes(l.z!)) c.zones.push(l.z!);
-        c.bags += l.bg;
+        if (!c.zones.includes(x.z!)) c.zones.push(x.z!);
+        c.bags += x.bg;
         if (p.between) {
           c.between ??= { up: false, down: false };
           if (r !== rows[0]) c.between.up = true;
@@ -214,22 +237,21 @@ export function iberoGrid(): ZoneCell[] {
   return [...cells.values()];
 }
 
-/** My Ibero stacks, by row and bay. */
+const byFloor = (a: string, b: string) => {
+  const pa = parseZone(a)!;
+  const pb = parseZone(b)!;
+  return pa.row.localeCompare(pb.row) || pa.bay - pb.bay || a.localeCompare(b);
+};
+
+/** My Ibero stacks in both buildings: Export Warehouse first, then by row and bay. */
 export function myStacks() {
-  return [...new Set(linesAt("IBR").map((l) => l.z!).filter((z) => z && parseZone(z) && isMyStack(z)))].sort((a, b) => {
-    const pa = parseZone(a)!;
-    const pb = parseZone(b)!;
-    return pa.row.localeCompare(pb.row) || pa.bay - pb.bay || a.localeCompare(b);
-  });
+  const zs = [...new Set(lines.filter((x) => hasLayout(x.wh) && x.z && zoneFits(x.z, x.wh)).map((x) => x.z!))].filter(isMyStack);
+  return zs.sort((a, b) => (stackSite(a) === stackSite(b) ? byFloor(a, b) : stackSite(a) === "IBR" ? -1 : 1));
 }
 
-/** Ibero stacks touching these rows (stacks between two rows count for both). */
+/** Export Warehouse stacks touching these rows (stacks between two rows count for both). */
 export function zonesInRows(rows: string[]) {
-  return [...new Set(linesAt("IBR").map((l) => l.z!).filter((z) => zoneRows(z).some((r) => rows.includes(r))))].sort((a, b) => {
-    const pa = parseZone(a)!;
-    const pb = parseZone(b)!;
-    return pa.row.localeCompare(pb.row) || pa.bay - pb.bay || a.localeCompare(b);
-  });
+  return [...new Set(linesAt("IBR").map((x) => x.z!).filter((z) => z && parseZone(z) && zoneRows(z).some((r) => rows.includes(r))))].sort(byFloor);
 }
 
 /* ---------- lots ---------- */
@@ -261,7 +283,7 @@ export function groupByBatch(ls: XbsLine[]): Lot[] {
 
 /** Expected lots at a stack. At third-party sites XBS has no stacks, so every lot at the site is a candidate. */
 export function expectedLots(code: SiteCode, stack: string) {
-  return groupByBatch(code === "IBR" ? linesInZone(stack) : linesAt(code).filter((l) => l.t === "W"));
+  return groupByBatch(hasLayout(code) ? linesInZone(stack) : linesAt(code).filter((l) => l.t === "W"));
 }
 
 /** Where else XBS expects this outturn — used for the split-lot prompt. */

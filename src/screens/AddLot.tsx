@@ -2,6 +2,7 @@ import { useState } from "react";
 import { HelpCircle, Lock, Search } from "lucide-react";
 import { useNav } from "../App";
 import { allLines, closestOutturn, expectedLots, groupByBatch, linesAt, site } from "../data/repository";
+import { hasLayout } from "../shared/sections";
 import type { SiteCode } from "../data/types";
 import { Code, Notice, PageHead, Pill, Row, Section } from "../ui/kit";
 
@@ -58,7 +59,7 @@ export default function AddLot({ site: code, stack }: { site: SiteCode; stack: s
         <Section title="Matches in XBS">
           {matches.map((l) => {
             const isHere = here.some((h) => h.batch === l.batch);
-            const where = [...new Set(l.parts.map((p) => site(p.wh).short + (p.wh === "IBR" ? " " + p.z : "")))].join(", ");
+            const where = [...new Set(l.parts.map((p) => site(p.wh).short + (hasLayout(p.wh) ? " " + p.z : "")))].join(", ");
             return (
               <Row
                 key={l.batch}

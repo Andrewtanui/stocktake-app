@@ -13,12 +13,13 @@ import {
   SITES,
   STOCK_TAKE,
   expectedLots,
-  iberoAssignment,
+  layoutAssignments,
   linesAt,
   myAreaWords,
   mySites,
   myStacks,
   site,
+  stackSite,
   zoneWords,
 } from "../data/repository";
 import type { Site } from "../data/types";
@@ -40,16 +41,17 @@ export default function Home() {
   const [all, setAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [showOther, setShowOther] = useState(false);
-  const ibero = !!iberoAssignment();
+  const ibero = layoutAssignments().length > 0;
   const tpMine = mySites();
 
   // Checklist: every stack in my area, with how many of its lots have been counted (never quantities).
   const mine = myStacks().map((z) => {
-    const lots = expectedLots("IBR", z);
-    const here = store.entriesAt("IBR", z);
+    const at = stackSite(z);
+    const lots = expectedLots(at, z);
+    const here = store.entriesAt(at, z);
     return {
       z,
-      s: store.stackStatus("IBR", z),
+      s: store.stackStatus(at, z),
       lots: lots.length,
       counted: lots.filter((l) => here.some((e) => e.batch === l.batch)).length,
     };
@@ -95,7 +97,7 @@ export default function Home() {
           {s === "done" ? `${lots} lots` : `${counted} of ${lots} lots`}
         </span>
       }
-      onClick={() => go({ tab: "count", view: "stack", site: "IBR", stack: z })}
+      onClick={() => go({ tab: "count", view: "stack", site: stackSite(z), stack: z })}
     />
   );
 
@@ -198,7 +200,7 @@ export default function Home() {
           action={
             <button
               className="text-btn"
-              onClick={() => go({ tab: "count", view: "site", site: "IBR" })}
+              onClick={() => go({ tab: "count", view: "site", site: layoutAssignments()[0].site })}
             >
               <Map size={16} aria-hidden /> Floor map
             </button>

@@ -3,7 +3,7 @@
 // SharePoint lists / Dataverse staging tables behind the Stock Take app
 // (see README, "Wiring real data").
 
-export type SiteCode = "IBR" | "AGL" | "KPCU" | "MAXA" | "MCF" | "KCCE";
+export type SiteCode = "IBR" | "IBM" | "AGL" | "KPCU" | "MAXA" | "MCF" | "KCCE";
 
 /** W = XBS "Warehouse" stock, B = XBS "Blocked for Processing" stock. */
 export type StockType = "W" | "B";

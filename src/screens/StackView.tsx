@@ -27,7 +27,7 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
   const left = lots.length - done;
   const back = s.thirdParty
     ? { label: s.short, onClick: () => go({ tab: "count", view: "site", site: code }) }
-    : { label: "Floor map", onClick: () => go({ tab: "count", view: "site", site: "IBR" }) };
+    : { label: "Floor map", onClick: () => go({ tab: "count", view: "site", site: code }) };
 
   return (
     <div className="page has-actionbar">

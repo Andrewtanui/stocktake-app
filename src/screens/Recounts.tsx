@@ -2,6 +2,7 @@ import { CircleCheck, EyeOff } from "lucide-react";
 import { useNav } from "../App";
 import { unitsOf } from "../data/calc";
 import { site, zoneWords } from "../data/repository";
+import { hasLayout } from "../shared/sections";
 import { useStore } from "../data/store";
 import { Code, PageHead, Row, Section, StatusIcon } from "../ui/kit";
 
@@ -27,7 +28,7 @@ export default function Recounts() {
             <div className="task-head">
               <div>
                 <p className="eyebrow">
-                  {r.site === "IBR" ? zoneWords(r.stack) : site(r.site).name}
+                  {hasLayout(r.site) ? zoneWords(r.stack) : site(r.site).name}
                 </p>
                 <h2 className="task-title">
                   <Code>{r.outturn}</Code> <span className="muted">at</span> <Code>{r.stack}</Code>

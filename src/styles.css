@@ -280,8 +280,9 @@ textarea.input { resize: vertical; }
 .cell.s-done { background: var(--brand-fresh-green); }
 .cell.s-active { background: var(--brand-fresh-turquoise); }
 .cell.s-variance { background: var(--brand-neumann-red); }
-.cell.s-empty { background: none; box-shadow: inset 0 0 0 1px var(--hair); cursor: default; }
+.cell.s-empty { background: none; box-shadow: inset 0 0 0 1px var(--hair); }
 .cell-mine.s-todo { background: var(--green-tint-2); }
+.cell-mine.s-empty { box-shadow: inset 0 0 0 2px var(--green-tint-2); } /* my bays with no stock (e.g. Mill Export before its first delivery) */
 /* A stack between two rows: a dark bar on the edge facing the other row. */
 .cell { position: relative; }
 .cell.between-up::before,

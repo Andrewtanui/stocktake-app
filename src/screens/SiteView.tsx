@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { CircleCheck, CircleSlash, Flag, Lock, MapPin, MapPinOff, Plus, Search } from "lucide-react";
+import { CircleCheck, CircleSlash, Flag, Lock, MapPin, MapPinOff, Plus, ScanLine, Search } from "lucide-react";
 import { useNav } from "../App";
-import { bayCode, gridCode, iberoAssignment, iberoGrid, isMyBay, isMyStack, linesAt, myRows, mySites, parseZone, readLocation, site, zoneWords } from "../data/repository";
+import { bayCode, gridCode, iberoAssignment, iberoGrid, isMyBay, isMyStack, layoutHint, layoutSites, linesAt, myRows, mySites, parseZone, readLocation, site, zoneWords } from "../data/repository";
+import { layoutOf } from "../shared/sections";
 import { EMPTY_STACK } from "../data/source";
 import { useStore } from "../data/store";
 import type { SiteCode, StackStatus, ZoneCell } from "../data/types";
@@ -10,7 +11,7 @@ import { Code, Notice, PageHead, Pill, Row, STATUS_LABEL, Section, Sheet, Status
 export default function SiteView({ code }: { code: SiteCode }) {
   const go = useNav();
   const back = { label: "Home", onClick: () => go({ tab: "count", view: "home" }) };
-  return site(code).thirdParty ? <ThirdParty code={code} back={back} /> : <FloorMap back={back} />;
+  return site(code).thirdParty ? <ThirdParty code={code} back={back} /> : <FloorMap key={code} code={code} back={back} />;
 }
 
 /** Why a third-party site had nothing to count (the supervisor sees the choice; never a figure). */
@@ -18,23 +19,42 @@ const EMPTY_REASONS = ["Coffee delivered or moved out before the count", "No NKG
 
 const RANK: StackStatus[] = ["todo", "done", "active", "variance"];
 
-function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
+/** One Ibero building's floor plan (Export Warehouse or Mill Export), every bay of its layout. */
+function FloorMap({ code, back }: { code: SiteCode; back: { label: string; onClick: () => void } }) {
   const go = useNav();
   const store = useStore();
-  const cells = useMemo(iberoGrid, []);
+  const layout = layoutOf(code);
+  const bays = Array.from({ length: layout.bayTo - layout.bayFrom + 1 }, (_, i) => layout.bayFrom + i);
+  const buildings = layoutSites();
+  const cells = useMemo(() => iberoGrid(code), [code]);
   const cellStatus = (c: ZoneCell): StackStatus => {
-    const st = c.zones.map((z) => store.stackStatus("IBR", z));
+    const st = c.zones.map((z) => store.stackStatus(code, z));
     if (st.length && st.every((s) => s === "done")) return "done";
     return st.reduce((a, s) => (RANK.indexOf(s) > RANK.indexOf(a) ? s : a), "todo" as StackStatus);
   };
-  const [sel, setSel] = useState<ZoneCell | undefined>(() => cells.find((c) => c.row === "D" && c.bay === 5));
+  const [sel, setSel] = useState<ZoneCell | undefined>(() => cells.find((c) => c.row === "D" && c.bay === 5 && c.zones.length) ?? cells.find((c) => c.zones.length));
   const [jump, setJump] = useState("");
-  const loc = jump.trim() ? readLocation(jump) : null;
+  const loc = jump.trim() ? readLocation(jump, code) : null;
   const jumpCell = loc && cells.find((c) => c.row === loc.row && c.bay === loc.bay);
 
   return (
     <div className="page">
-      <PageHead back={back} title="Floor map" sub="Ibero Export Warehouse" />
+      <PageHead back={back} title="Floor map" sub={site(code).name} />
+
+      {buildings.length > 1 && (
+        <div className="segmented" role="radiogroup" aria-label="Building">
+          {buildings.map((b) => (
+            <button
+              key={b.code}
+              role="radio"
+              aria-checked={b.code === code}
+              onClick={() => b.code !== code && go({ tab: "count", view: "site", site: b.code })}
+            >
+              {b.short}
+            </button>
+          ))}
+        </div>
+      )}
 
       <form
         className="searchbar"
@@ -44,28 +64,34 @@ function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
         }}
       >
         <Search size={18} aria-hidden />
-        <input value={jump} onChange={(e) => setJump(e.target.value)} placeholder="Go to a bay: D-05, D5 or D005" aria-label="Go to a bay" autoComplete="off" />
+        <input
+          value={jump}
+          onChange={(e) => setJump(e.target.value)}
+          placeholder={`Go to a bay: D-${String(layout.bayFrom + 4).padStart(2, "0")}, D${layout.bayFrom + 4} or D${String(layout.bayFrom + 4).padStart(3, "0")}`}
+          aria-label="Go to a bay"
+          autoComplete="off"
+        />
         {jumpCell && <button className="text-btn">Go</button>}
       </form>
       {jump.trim() && (
         <p className={loc ? "hint" : "hint hint-warn"}>
           {loc
             ? `Row ${loc.row}, bay ${loc.bay} — ${bayCode(loc.row, loc.bay)} on monthly sheets, ${gridCode(loc.row, loc.bay)} on 100% count sheets.${jumpCell && !jumpCell.zones.length ? " No stock here in XBS." : ""}`
-            : "Type a row A–G and a bay 1–14, e.g. D5."}
+            : `Type ${layoutHint(code)}, e.g. D${layout.bayFrom + 4}.`}
         </p>
       )}
 
       <div className="card map-card">
-        <div className="floor" role="grid" aria-label="Warehouse floor map">
+        <div className="floor" role="grid" aria-label={`${site(code).name} floor map`} style={{ gridTemplateColumns: `22px repeat(${bays.length}, minmax(18px, 1fr))` }}>
           <div />
-          {Array.from({ length: 14 }, (_, i) => (
-            <div key={i} className="floor-bay">
-              {i + 1}
+          {bays.map((b) => (
+            <div key={b} className="floor-bay">
+              {b}
             </div>
           ))}
-          {"ABCDEFG".split("").map((r) => (
+          {layout.rows.split("").map((r) => (
             <div className="floor-row" role="row" key={r}>
-              <div className={"floor-rowlabel" + (myRows().includes(r) ? " mine" : "")}>{r}</div>
+              <div className={"floor-rowlabel" + (myRows(code).includes(r) ? " mine" : "")}>{r}</div>
               {cells
                 .filter((c) => c.row === r)
                 .map((c) => {
@@ -76,12 +102,11 @@ function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
                       role="gridcell"
                       className={
                         `cell s-${st}` +
-                        (isMyBay(r, c.bay) || c.zones.some(isMyStack) ? " cell-mine" : "") +
+                        (isMyBay(r, c.bay, code) || c.zones.some(isMyStack) ? " cell-mine" : "") +
                         (c.between?.up ? " between-up" : "") +
                         (c.between?.down ? " between-down" : "")
                       }
                       aria-pressed={sel === c}
-                      disabled={!c.zones.length}
                       aria-label={`${bayCode(r, c.bay)}: ${c.zones.length} stack${c.zones.length === 1 ? "" : "s"}${c.between ? ", includes a stack between rows" : ""}`}
                       onClick={() => setSel(c)}
                     />
@@ -105,10 +130,21 @@ function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
         </div>
       </div>
 
-      {sel && (
+      {sel && !sel.zones.length && (
+        <Section title={`Bay ${bayCode(sel.row, sel.bay)} · no stock in XBS`}>
+          <div className="card">
+            <p className="hint">XBS has nothing here. If you find bags, count them by their outturn: the bay is filled in for you.</p>
+            <button className="btn btn-block" onClick={() => go({ tab: "count", view: "find", where: bayCode(sel.row, sel.bay) })}>
+              <ScanLine size={18} aria-hidden /> Found bags here? Count an outturn
+            </button>
+          </div>
+        </Section>
+      )}
+
+      {sel && sel.zones.length > 0 && (
         <Section title={`Bay ${bayCode(sel.row, sel.bay)} · ${sel.zones.length} stack${sel.zones.length === 1 ? "" : "s"}`}>
           {sel.zones.map((z) => {
-            const st = store.stackStatus("IBR", z);
+            const st = store.stackStatus(code, z);
             const p = parseZone(z);
             return (
               <Row
@@ -117,7 +153,7 @@ function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
                 title={<Code>{z}</Code>}
                 sub={zoneWords(z)}
                 trail={
-                  p?.between && iberoAssignment() && !isMyStack(z) ? (
+                  p?.between && iberoAssignment(code) && !isMyStack(z) ? (
                     <Pill>Another counter's</Pill>
                   ) : p?.between ? (
                     <Pill tone="warn">
@@ -127,7 +163,7 @@ function FloorMap({ back }: { back: { label: string; onClick: () => void } }) {
                     <span className="muted">{STATUS_LABEL[st]}</span>
                   )
                 }
-                onClick={() => go({ tab: "count", view: "stack", site: "IBR", stack: z })}
+                onClick={() => go({ tab: "count", view: "stack", site: code, stack: z })}
               />
             );
           })}

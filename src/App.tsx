@@ -17,7 +17,7 @@ import { Logo } from "./ui/Logo";
 export type Tab = "count" | "counts" | "recounts" | "report";
 export type Route =
   | { tab: "count"; view: "home" }
-  | { tab: "count"; view: "find" }
+  | { tab: "count"; view: "find"; where?: string }
   | { tab: "count"; view: "site"; site: SiteCode }
   | { tab: "count"; view: "stack"; site: SiteCode; stack: string }
   | { tab: "count"; view: "lot"; site: SiteCode; stack: string; batch: string; recount?: string; from?: "find" }
@@ -54,7 +54,7 @@ export default function App() {
   let screen;
   if (route.tab === "count") {
     if (route.view === "home") screen = <Home />;
-    else if (route.view === "find") screen = <CountOutturn />;
+    else if (route.view === "find") screen = <CountOutturn where={route.where} />;
     else if (route.view === "site") screen = <SiteView code={route.site} />;
     else if (route.view === "stack") screen = <StackView site={route.site} stack={route.stack} />;
     else if (route.view === "lot")
