@@ -52,7 +52,9 @@ export default function Home() {
   const bayMap = new Map<string, SiteCode>();
   for (const z of myStacks()) if (!bayMap.has(bayOf(z))) bayMap.set(bayOf(z), stackSite(z));
   // Locations the counter added themselves (found stock in a bay XBS didn't list, e.g. a span A-01/02).
+  // Only this counter's own counts — otherwise another counter's bays would leak onto this checklist.
   for (const c of store.counts) {
+    if (c.by !== store.me) continue;
     const b = bayOf(c.stack);
     if (hasLayout(c.site) && b && !bayMap.has(b)) bayMap.set(b, c.site);
   }
