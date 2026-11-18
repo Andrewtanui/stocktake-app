@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { CircleCheck, CircleSlash, Flag, Lock, MapPin, MapPinOff, Plus, ScanLine, Search } from "lucide-react";
 import { useNav } from "../App";
-import { bayCode, gridCode, iberoAssignment, iberoGrid, isMyBay, isMyStack, layoutHint, layoutSites, linesAt, myRows, mySites, parseZone, readLocation, site, zoneWords } from "../data/repository";
+import { bayCode, bayOf, gridCode, iberoGrid, isMyBay, isMyStack, layoutHint, layoutSites, linesAt, myRows, mySites, readLocation, site } from "../data/repository";
 import { layoutOf } from "../shared/sections";
 import { EMPTY_STACK } from "../data/source";
 import { useStore } from "../data/store";
 import type { SiteCode, StackStatus, ZoneCell } from "../data/types";
-import { Code, Notice, PageHead, Pill, Row, STATUS_LABEL, Section, Sheet, StatusIcon, n } from "../ui/kit";
+import { Code, Notice, PageHead, Row, STATUS_LABEL, Section, Sheet, StatusIcon, n } from "../ui/kit";
+import { AddLocationSheet } from "../ui/AddLocation";
 
 export default function SiteView({ code }: { code: SiteCode }) {
   const go = useNav();
@@ -34,6 +35,7 @@ function FloorMap({ code, back }: { code: SiteCode; back: { label: string; onCli
   };
   const [sel, setSel] = useState<ZoneCell | undefined>(() => cells.find((c) => c.row === "D" && c.bay === 5 && c.zones.length) ?? cells.find((c) => c.zones.length));
   const [jump, setJump] = useState("");
+  const [addLoc, setAddLoc] = useState(false);
   const loc = jump.trim() ? readLocation(jump, code) : null;
   const jumpCell = loc && cells.find((c) => c.row === loc.row && c.bay === loc.bay);
 
@@ -130,45 +132,35 @@ function FloorMap({ code, back }: { code: SiteCode; back: { label: string; onCli
         </div>
       </div>
 
+      <button type="button" className="btn btn-block" onClick={() => setAddLoc(true)}>
+        <Plus size={18} aria-hidden /> Add a location not on the map
+      </button>
+
       {sel && !sel.zones.length && (
         <Section title={`Bay ${bayCode(sel.row, sel.bay)} · no stock in XBS`}>
           <div className="card">
-            <p className="hint">XBS has nothing here. If you find bags, count them by their outturn: the bay is filled in for you.</p>
-            <button className="btn btn-block" onClick={() => go({ tab: "count", view: "find", where: bayCode(sel.row, sel.bay) })}>
-              <ScanLine size={18} aria-hidden /> Found bags here? Count an outturn
+            <p className="hint">XBS has nothing here. If you find bags, open the bay and search the outturn to count them as found.</p>
+            <button className="btn btn-block" onClick={() => go({ tab: "count", view: "bay", site: code, bay: bayCode(sel.row, sel.bay) })}>
+              <ScanLine size={18} aria-hidden /> Open bay {bayCode(sel.row, sel.bay)}
             </button>
           </div>
         </Section>
       )}
 
       {sel && sel.zones.length > 0 && (
-        <Section title={`Bay ${bayCode(sel.row, sel.bay)} · ${sel.zones.length} stack${sel.zones.length === 1 ? "" : "s"}`}>
-          {sel.zones.map((z) => {
-            const st = store.stackStatus(code, z);
-            const p = parseZone(z);
-            return (
-              <Row
-                key={z}
-                lead={<StatusIcon s={st} />}
-                title={<Code>{z}</Code>}
-                sub={zoneWords(z)}
-                trail={
-                  p?.between && iberoAssignment(code) && !isMyStack(z) ? (
-                    <Pill>Another counter's</Pill>
-                  ) : p?.between ? (
-                    <Pill tone="warn">
-                      Between {p.row} &amp; {p.rowTo}
-                    </Pill>
-                  ) : (
-                    <span className="muted">{STATUS_LABEL[st]}</span>
-                  )
-                }
-                onClick={() => go({ tab: "count", view: "stack", site: code, stack: z })}
-              />
-            );
-          })}
+        <Section title={`Bay ${bayCode(sel.row, sel.bay)} · ${sel.zones.length} lot location${sel.zones.length === 1 ? "" : "s"} in XBS`}>
+          <div className="card">
+            <p className="hint">Open the bay to count its lots — you’ll type the real zone for each (XBS zones are often out of date).</p>
+            {[...new Set(sel.zones.map(bayOf))].map((bay) => (
+              <button key={bay} className="btn btn-primary btn-block" onClick={() => go({ tab: "count", view: "bay", site: code, bay })}>
+                Open bay {bay}
+              </button>
+            ))}
+          </div>
         </Section>
       )}
+
+      {addLoc && <AddLocationSheet onClose={() => setAddLoc(false)} />}
     </div>
   );
 }

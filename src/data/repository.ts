@@ -249,6 +249,29 @@ export function myStacks() {
   return zs.sort((a, b) => (stackSite(a) === stackSite(b) ? byFloor(a, b) : stackSite(a) === "IBR" ? -1 : 1));
 }
 
+/** The bay a full location sits in: the code without its trailing zone ("A-01-3" → "A-01", "A/B-14-1" → "A/B-14", "D-02/03-4" → "D-02/03"). */
+export const bayOf = (z: string) => z.replace(/-\d+$/, "");
+
+/** My Ibero bays (row + bay), in floor order — the checklist unit. */
+export function myBays() {
+  const bays: string[] = [];
+  for (const z of myStacks()) {
+    const b = bayOf(z);
+    if (!bays.includes(b)) bays.push(b);
+  }
+  return bays;
+}
+
+/** Every lot XBS expects anywhere in this bay (across all its zones). */
+export function expectedLotsInBay(bay: string) {
+  return groupByBatch(lines.filter((l) => hasLayout(l.wh) && l.z && zoneFits(l.z, l.wh) && bayOf(l.z) === bay));
+}
+
+/** Human words for a bay, with no zone: "Export Warehouse · row A · bay 1". */
+export function bayWords(bay: string) {
+  return zoneWords(bay + "-1").replace(/ · zone \d+$/, "");
+}
+
 /** Export Warehouse stacks touching these rows (stacks between two rows count for both). */
 export function zonesInRows(rows: string[]) {
   return [...new Set(linesAt("IBR").map((x) => x.z!).filter((z) => z && parseZone(z) && zoneRows(z).some((r) => rows.includes(r))))].sort(byFloor);

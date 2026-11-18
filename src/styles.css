@@ -318,7 +318,7 @@ textarea.input { resize: vertical; }
   .logo-app { display: none; }
 }
 @media (min-width: 721px) {
-  .actionbar { border-radius: var(--r-lg); bottom: calc(var(--tabbar-h) + 12px); left: 16px; right: 16px; }
+  .actionbar { border-radius: var(--r-lg); bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px); left: 16px; right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

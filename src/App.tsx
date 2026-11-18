@@ -5,6 +5,7 @@ import type { SiteCode } from "./data/types";
 import Home from "./screens/Home";
 import SiteView from "./screens/SiteView";
 import StackView from "./screens/StackView";
+import BayView from "./screens/BayView";
 import CountLot from "./screens/CountLot";
 import CountOutturn from "./screens/CountOutturn";
 import AddLot from "./screens/AddLot";
@@ -20,7 +21,8 @@ export type Route =
   | { tab: "count"; view: "find"; where?: string }
   | { tab: "count"; view: "site"; site: SiteCode }
   | { tab: "count"; view: "stack"; site: SiteCode; stack: string }
-  | { tab: "count"; view: "lot"; site: SiteCode; stack: string; batch: string; recount?: string; from?: "find" }
+  | { tab: "count"; view: "bay"; site: SiteCode; bay: string }
+  | { tab: "count"; view: "lot"; site: SiteCode; stack: string; batch: string; recount?: string; from?: "find" | "stack" | "bay"; zone?: number }
   | { tab: "count"; view: "add"; site: SiteCode; stack: string }
   | { tab: "count"; view: "other"; site: SiteCode; stack: string }
   | { tab: Exclude<Tab, "count"> };
@@ -57,6 +59,7 @@ export default function App() {
     else if (route.view === "find") screen = <CountOutturn where={route.where} />;
     else if (route.view === "site") screen = <SiteView code={route.site} />;
     else if (route.view === "stack") screen = <StackView site={route.site} stack={route.stack} />;
+    else if (route.view === "bay") screen = <BayView site={route.site} bay={route.bay} />;
     else if (route.view === "lot")
       screen = (
         <CountLot key={route.batch + route.stack + route.recount} site={route.site} stack={route.stack} batch={route.batch} recount={route.recount} from={route.from} />
@@ -83,12 +86,16 @@ export default function App() {
             <Logo sub="Stock Take" />
             <button
               className={"sync" + (store.online ? "" : " sync-off")}
-              onClick={() => store.setOnline(!store.online)}
-              title="Demo: tap to switch between online and offline"
-              aria-label={store.online ? "Online, all counts sent. Tap to simulate offline." : `Offline, ${store.pending} counts saved on this phone`}
+              onClick={() => store.setOnline(true)}
+              title={store.online ? (store.pending ? "Sending saved counts…" : "Online — counts send as you go") : "Offline — counts are kept on this phone; tap to try sending"}
+              aria-label={
+                store.online
+                  ? `Online${store.pending ? `, ${store.pending} count${store.pending === 1 ? "" : "s"} still sending` : ", all counts sent"}. Tap to send saved counts now.`
+                  : `Offline, ${store.pending} count${store.pending === 1 ? "" : "s"} saved on this phone. They send when you're back online; tap to try now.`
+              }
             >
               <span className="sync-dot" aria-hidden />
-              {store.online ? "Online" : `Offline · ${store.pending}`}
+              {store.online ? (store.pending ? `Sending · ${store.pending}` : "Online") : `Offline · ${store.pending}`}
             </button>
           </div>
           <div className="brand-bar" aria-hidden />

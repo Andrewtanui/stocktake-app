@@ -472,15 +472,33 @@ async function ensureSheet(site: SiteCode): Promise<string> {
   const a = s.assignments.find((x) => x.siteId === s.siteId.get(site)) ?? s.assignments[0];
   const known = s.sheetId.get(a.id);
   if (known) return known;
-  const created = await Stk_countsheetsService.create({
-    stk_name: `CS-${Date.now().toString(36).toUpperCase()}`,
-    statecode: 0,
-    stk_status: code(Stk_countsheetsstk_status, "In progress"),
-    "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
-    "stk_assignment@odata.bind": bind("stk_assignments", a.id),
-    "stk_site@odata.bind": bind("stk_sites", a.siteId),
-  } as never);
-  const id = unwrap(created, "start your count sheet").stk_countsheetid;
+  // Reuse the sheet already open for this assignment. This makes the app robust when a create reply
+  // comes back without an id (seen on heavily-loaded environments) and after a restart, so we never
+  // pile up empty sheets or lose the id the next write needs.
+  const open = code(Stk_countsheetsstk_status, "In progress");
+  const find = async () =>
+    (await all((o) => Stk_countsheetsService.getAll(o), { select: ["stk_countsheetid"], filter: `_stk_assignment_value eq ${a.id} and stk_status eq ${open}`, orderBy: ["createdon asc"], top: 1 }, "find your count sheet"))[0]?.stk_countsheetid;
+  let id = await find();
+  if (!id) {
+    try {
+      id = unwrap(
+        await Stk_countsheetsService.create({
+          stk_name: `CS-${Date.now().toString(36).toUpperCase()}`,
+          statecode: 0,
+          stk_status: open,
+          "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
+          "stk_assignment@odata.bind": bind("stk_assignments", a.id),
+          "stk_site@odata.bind": bind("stk_sites", a.siteId),
+        } as never),
+        "start your count sheet",
+      ).stk_countsheetid;
+    } catch (e) {
+      id = await find(); // the row may have landed despite a flaky reply
+      if (!id) throw e;
+    }
+    id = id ?? (await find()); // created, but the id didn't come back
+  }
+  if (!id) throw new Error("the count sheet was created but its id didn't come back");
   s.sheetId.set(a.id, id);
   return id;
 }
@@ -491,16 +509,31 @@ async function ensureStack(site: SiteCode, name: string, landmark?: string): Pro
   const known = s.stackId.get(k);
   if (known) return known;
   const sheet = await ensureSheet(site);
-  const created = await Stk_stacksService.create({
-    stk_name: name,
-    statecode: 0,
-    stk_status: code(Stk_stacksstk_status, "In progress"),
-    stk_landmark: landmark,
-    "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
-    "stk_site@odata.bind": bind("stk_sites", s.siteId.get(site)!),
-    "stk_countsheet@odata.bind": bind("stk_countsheets", sheet),
-  } as never);
-  const id = unwrap(created, `record stack ${name}`).stk_stackid;
+  // Reuse the stack of this name already on this sheet — same robustness as the sheet above.
+  const find = async () =>
+    (await all((o) => Stk_stacksService.getAll(o), { select: ["stk_stackid"], filter: `stk_name eq ${quote(name)} and _stk_countsheet_value eq ${sheet}`, orderBy: ["createdon asc"], top: 1 }, "find the stack"))[0]?.stk_stackid;
+  let id = await find();
+  if (!id) {
+    try {
+      id = unwrap(
+        await Stk_stacksService.create({
+          stk_name: name,
+          statecode: 0,
+          stk_status: code(Stk_stacksstk_status, "In progress"),
+          stk_landmark: landmark,
+          "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
+          "stk_site@odata.bind": bind("stk_sites", s.siteId.get(site)!),
+          "stk_countsheet@odata.bind": bind("stk_countsheets", sheet),
+        } as never),
+        `record stack ${name}`,
+      ).stk_stackid;
+    } catch (e) {
+      id = await find();
+      if (!id) throw e;
+    }
+    id = id ?? (await find());
+  }
+  if (!id) throw new Error(`stack ${name} was created but its id didn't come back`);
   s.stackId.set(k, id);
   s.stackKey.set(id, { site, name });
   return id;
@@ -574,19 +607,21 @@ async function saveCount(e: CountEntry) {
   };
   Object.assign(fields, kgFields(e));
 
-  let id = s.countLineId.get(e.id);
-  if (!id) {
-    // A re-send after a lost reply: the line may already exist under this client id.
-    const [existing] = await all((o) => Stk_countlinesService.getAll(o), { select: ["stk_countlineid"], filter: `stk_clientid eq ${quote(e.id)}`, top: 1 }, "check the count");
-    id = existing?.stk_countlineid;
-  }
+  // The line already exists under this client id (a re-send, or a create whose reply was lost).
+  const byClient = async () => (await all((o) => Stk_countlinesService.getAll(o), { select: ["stk_countlineid"], filter: `stk_clientid eq ${quote(e.id)}`, top: 1 }, "check the count"))[0]?.stk_countlineid;
+  let id = s.countLineId.get(e.id) ?? (await byClient());
   if (id) unwrap(await Stk_countlinesService.update(id, fields as never), `update ${e.outturn}`);
   else {
-    const created = unwrap(await Stk_countlinesService.create({ ...fields, statecode: 0 } as never), `save ${e.outturn}`);
-    id = created.stk_countlineid;
-    s.countLineId.set(e.id, id);
+    try {
+      id = unwrap(await Stk_countlinesService.create({ ...fields, statecode: 0 } as never), `save ${e.outturn}`).stk_countlineid;
+    } catch (err) {
+      id = await byClient(); // the line may have landed despite a flaky reply
+      if (!id) throw err;
+    }
+    id = id ?? (await byClient()); // created, but the id didn't come back
+    if (id) s.countLineId.set(e.id, id);
   }
-  if (e.photo) await savePhoto("stk_countline", "stk_countlines", id, e.photo);
+  if (e.photo && id) await savePhoto("stk_countline", "stk_countlines", id, e.photo);
 }
 
 /** kg / 60 kg equivalents for a count — the shared count rules, with pack sizes loaded at start-up. */

@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { kgOf, unitsOf } from "./calc";
-import { isMyStack, setReference } from "./repository";
+import { bayOf, isMyStack, setReference } from "./repository";
 import { EMPTY_STACK, getSource, type CountEntry, type CounterData, type DataSource, type StackState, type TpStack } from "./source";
 import type { Issue, SiteCode, StackStatus } from "./types";
 import { LoadError, Splash } from "../ui/Splash";
@@ -16,13 +16,43 @@ const key = (site: SiteCode, stack: string) => `${site}|${stack}`;
 const lineKey = (e: { site: SiteCode; stack: string; batch: string; by: string }) => `${e.site}|${e.stack}|${e.batch}|${e.by}`;
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
+/* Unsent counts are also kept on the phone, so a crash or the Power Apps player closing never loses
+ * them. Photo bytes are dropped (too big for localStorage's ~5 MB); the count itself is what must
+ * survive — the photo is optional and can be retaken. Every read/write is guarded: storage can be
+ * blocked (private window) or full, and the app must keep working either way. */
+const PENDING_KEY = "ibky-counter-pending";
+function loadPending(): CountEntry[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "null") as CountEntry[] | null;
+    return Array.isArray(arr) ? arr.map((c) => ({ ...c, synced: false, photo: undefined })) : [];
+  } catch {
+    return [];
+  }
+}
+function savePending(counts: CountEntry[]) {
+  try {
+    const pending = counts.filter((c) => !c.synced).map((c) => ({ ...c, photo: undefined }));
+    if (pending.length) localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch {
+    /* storage full or blocked: the in-memory copy still works for this session */
+  }
+}
+/** Dataverse counts plus any phone-kept unsent ones not already there; the server copy wins on a clash. */
+function mergePending(server: CountEntry[], pending: CountEntry[]): CountEntry[] {
+  const ids = new Set(server.map((c) => c.id));
+  const lines = new Set(server.map(lineKey));
+  return [...server, ...pending.filter((c) => !ids.has(c.id) && !lines.has(lineKey(c)))];
+}
+
 function useStoreState(me: string, source: DataSource, data: CounterData) {
-  const [counts, setCounts] = useState<CountEntry[]>(data.counts);
+  // Start from Dataverse plus anything the phone kept from a previous session that hadn't been sent.
+  const [counts, setCounts] = useState<CountEntry[]>(() => mergePending(data.counts, loadPending()));
   const [stacks, setStacks] = useState<Record<string, StackState>>(data.stacks);
   const [tpStacks, setTpStacks] = useState<Record<string, TpStack[]>>(data.tpStacks);
   const [issues, setIssues] = useState<Issue[]>(data.issues);
   const [recountsDone, setRecountsDone] = useState<string[]>(data.recountsDone);
-  const [online, setOnlineState] = useState(true);
+  const [online, setOnlineState] = useState(() => (typeof navigator !== "undefined" && "onLine" in navigator ? navigator.onLine : true));
   const [toast, setToast] = useState<string | null>(null);
 
   const flash = (msg: string) => {
@@ -44,6 +74,43 @@ function useStoreState(me: string, source: DataSource, data: CounterData) {
   };
 
   const markSynced = (id: string, synced: boolean) => setCounts((cs) => cs.map((c) => (c.id === id ? { ...c, synced } : c)));
+
+  // Keep the phone's copy of unsent counts in step with what's on screen.
+  useEffect(() => savePending(counts), [counts]);
+  // On open, resend anything recovered from the phone (idempotent: the alternate key updates, never duplicates).
+  useEffect(() => {
+    if (!online) return;
+    const waiting = counts.filter((c) => !c.synced);
+    if (!waiting.length) return;
+    for (const c of waiting) persist(source.saveCount({ ...c, synced: true }).then(() => markSynced(c.id, true)), c.outturn);
+    flash(`Sending ${waiting.length} count${waiting.length === 1 ? "" : "s"} saved on this phone…`);
+    // Recovery runs once, at start-up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Follow the device's real connection: save locally when it drops, resend automatically when it returns.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const back = () => {
+      setOnlineState(true);
+      setCounts((cs) => {
+        const waiting = cs.filter((c) => !c.synced);
+        for (const c of waiting) persist(source.saveCount({ ...c, synced: true }).then(() => markSynced(c.id, true)), c.outturn);
+        if (waiting.length) flash(`Back online — sending ${waiting.length} count${waiting.length === 1 ? "" : "s"}.`);
+        return cs;
+      });
+    };
+    const gone = () => {
+      setOnlineState(false);
+      flash("Offline — counts are kept on this phone and sent when you're back.");
+    };
+    window.addEventListener("online", back);
+    window.addEventListener("offline", gone);
+    return () => {
+      window.removeEventListener("online", back);
+      window.removeEventListener("offline", gone);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return {
     me,
@@ -75,9 +142,12 @@ function useStoreState(me: string, source: DataSource, data: CounterData) {
       return counts.filter((c) => c.outturn === outturn && !(c.site === site && c.stack === stack));
     },
 
-    saveCount(e: Omit<CountEntry, "id" | "by" | "at" | "synced">) {
-      const existing = counts.find((c) => lineKey(c) === lineKey({ ...e, by: me }));
-      const full: CountEntry = { ...e, id: existing?.id ?? newId(), by: me, at: now(), synced: online, hasPhoto: !!e.photo || existing?.hasPhoto };
+    saveCount(e: Omit<CountEntry, "id" | "by" | "at" | "synced"> & { id?: string }) {
+      // An id ties the save to a specific record (used when a count moves location, e.g. the counter
+      // corrects the zone): the same row is updated rather than a second one created. Otherwise match
+      // by site+stack+batch as before.
+      const existing = e.id ? counts.find((c) => c.id === e.id) : counts.find((c) => lineKey(c) === lineKey({ ...e, by: me }));
+      const full: CountEntry = { ...e, id: e.id ?? existing?.id ?? newId(), by: me, at: now(), synced: online, hasPhoto: !!e.photo || existing?.hasPhoto };
       setCounts((cs) => [...cs.filter((c) => c.id !== full.id), full]);
       if (online) persist(source.saveCount(full), e.outturn, () => markSynced(full.id, false));
       if (e.recount) {
@@ -105,6 +175,24 @@ function useStoreState(me: string, source: DataSource, data: CounterData) {
         }),
       );
       flash(`Stack ${stack} sent to the supervisor.`);
+    },
+    /** Submit every stack the counter has in a bay (counts land at the zones they entered). */
+    submitBay(site: SiteCode, bay: string, comment: string) {
+      const zones = [...new Set(counts.filter((c) => c.site === site && bayOf(c.stack) === bay).map((c) => c.stack))];
+      for (const z of zones) {
+        const k = key(site, z);
+        const before = stacks[k];
+        setStacks((st) => ({ ...st, [k]: { state: "submitted", at: now(), comment: comment || undefined } }));
+        persist(source.submitStack(site, z, comment), `bay ${bay}`, () =>
+          setStacks((st) => {
+            const next = { ...st };
+            if (before) next[k] = before;
+            else delete next[k];
+            return next;
+          }),
+        );
+      }
+      flash(`Bay ${bay} sent to the supervisor.`);
     },
 
     /** Progress shown on the floor map and stack lists. Never compares with XBS (blind counting). */

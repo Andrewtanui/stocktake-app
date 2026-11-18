@@ -3,16 +3,18 @@ import {
   ArrowRight,
   ChevronDown,
   Info,
-  Map,
+  Map as MapIcon,
+  Plus,
   RotateCcw,
-  ScanLine,
   Warehouse,
 } from "lucide-react";
 import { useNav } from "../App";
 import {
   SITES,
   STOCK_TAKE,
-  expectedLots,
+  bayOf,
+  bayWords,
+  expectedLotsInBay,
   layoutAssignments,
   linesAt,
   myAreaWords,
@@ -20,10 +22,11 @@ import {
   myStacks,
   site,
   stackSite,
-  zoneWords,
 } from "../data/repository";
-import type { Site } from "../data/types";
+import type { Site, SiteCode, StackStatus } from "../data/types";
 import { useStore } from "../data/store";
+import { hasLayout } from "../shared/sections";
+import { AddLocationSheet } from "../ui/AddLocation";
 import { SLOGAN } from "../shared/brand";
 import { useWho } from "../PowerProvider";
 import { Code, Ring, Row, Section, StatusIcon, n } from "../ui/kit";
@@ -41,26 +44,44 @@ export default function Home() {
   const [all, setAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [showOther, setShowOther] = useState(false);
+  const [addLoc, setAddLoc] = useState(false);
   const ibero = layoutAssignments().length > 0;
   const tpMine = mySites();
 
-  // Checklist: every stack in my area, with how many of its lots have been counted (never quantities).
-  const mine = myStacks().map((z) => {
-    const at = stackSite(z);
-    const lots = expectedLots(at, z);
-    const here = store.entriesAt(at, z);
-    return {
-      z,
-      s: store.stackStatus(at, z),
-      lots: lots.length,
-      counted: lots.filter((l) => here.some((e) => e.batch === l.batch)).length,
-    };
+  // Checklist: every bay (row + bay) in my area, with how many of its lots have been counted (never quantities).
+  const bayMap = new Map<string, SiteCode>();
+  for (const z of myStacks()) if (!bayMap.has(bayOf(z))) bayMap.set(bayOf(z), stackSite(z));
+  // Locations the counter added themselves (found stock in a bay XBS didn't list, e.g. a span A-01/02).
+  for (const c of store.counts) {
+    const b = bayOf(c.stack);
+    if (hasLayout(c.site) && b && !bayMap.has(b)) bayMap.set(b, c.site);
+  }
+  const mine = [...bayMap.entries()].map(([bay, at]) => {
+    const lots = expectedLotsInBay(bay);
+    const here = store.counts.filter((c) => c.site === at && bayOf(c.stack) === bay);
+    // A lot counts wherever it was found, so a counter isn't stuck on one that turned up in another's area.
+    const counted = lots.filter((l) => store.counts.some((c) => c.batch === l.batch)).length;
+    const zones = [...new Set(here.map((c) => c.stack))];
+    const subs = zones.map((z) => store.stackState(at, z)?.state);
+    // XBS bays: done when every expected lot is counted. Found-only bays (no XBS lots, e.g. an added
+    // span): done once their own zones are submitted. Both still require any local zones to be submitted.
+    const localDone = zones.length === 0 || subs.every((st) => st === "submitted" || st === "approved");
+    const allCounted = lots.length > 0 ? counted === lots.length : here.length > 0;
+    const s: StackStatus = subs.includes("rejected")
+      ? "variance"
+      : allCounted && localDone
+        ? "done"
+        : counted > 0 || here.length > 0
+          ? "active"
+          : "todo";
+    return { bay, at, s, lots: lots.length, counted, found: here.length };
   });
   const order = { variance: 0, active: 1, todo: 2, done: 3 } as const;
-  const open = mine
-    .filter((x) => x.s !== "done")
-    .sort((a, b) => order[a.s] - order[b.s]);
+  const open = mine.filter((x) => x.s !== "done").sort((a, b) => order[a.s] - order[b.s]);
   const done = mine.filter((x) => x.s === "done");
+  // Progress by outturn (the unit of work): how many of the lots XBS expects in my area have been counted.
+  const totalLots = mine.reduce((a, b) => a + b.lots, 0);
+  const countedLots = mine.reduce((a, b) => a + b.counted, 0);
   const recounts = store.recountsOpen();
   const tpOther = SITES.filter((s) => s.thirdParty && !tpMine.includes(s.code));
 
@@ -80,24 +101,18 @@ export default function Home() {
   const lotsAt = (s: Site) =>
     `${n(linesAt(s.code).filter((l) => l.t === "W").length)} lots`;
 
-  const stackRow = ({ z, s, lots, counted }: (typeof mine)[number]) => (
+  const bayRow = ({ bay, at, s, lots, counted, found }: (typeof mine)[number]) => (
     <Row
-      key={z}
+      key={bay}
       lead={<StatusIcon s={s} />}
-      title={<Code>{z}</Code>}
-      sub={
-        s === "variance" ? (
-          <span className="t-crit">Sent back — open it to see why</span>
-        ) : (
-          zoneWords(z)
-        )
-      }
+      title={<Code>{bay}</Code>}
+      sub={s === "variance" ? <span className="t-crit">Sent back — open it to see why</span> : bayWords(bay)}
       trail={
         <span className="muted">
-          {s === "done" ? `${lots} lots` : `${counted} of ${lots} lots`}
+          {lots === 0 ? `${found} found` : s === "done" ? `${lots} lots` : `${counted} of ${lots} lots`}
         </span>
       }
-      onClick={() => go({ tab: "count", view: "stack", site: stackSite(z), stack: z })}
+      onClick={() => go({ tab: "count", view: "bay", site: at, bay })}
     />
   );
 
@@ -149,25 +164,18 @@ export default function Home() {
               <h2 id="count-h" className="hero-eyebrow">
                 Read the tag
               </h2>
-              <div className="hero-title">Count an outturn</div>
+              <div className="hero-title">Count your bays</div>
               <p className="hero-meta">
-                Type the outturn, say where it is, count the bags.
+                Open each bay in your checklist below and count its lots.
               </p>
             </div>
-            <Ring value={done.length} max={mine.length} light />
+            <Ring value={countedLots} max={totalLots} light />
           </div>
           <p className="hero-facts">
             <span>
-              <strong>{done.length}</strong> of {mine.length} stacks submitted
+              <strong>{countedLots}</strong> of {totalLots} outturns counted · {done.length}/{mine.length} bays done
             </span>
           </p>
-          <button
-            className="btn btn-light btn-lg btn-block"
-            onClick={() => go({ tab: "count", view: "find" })}
-          >
-            <ScanLine size={20} aria-hidden />
-            Count an outturn
-          </button>
         </section>
       )}
 
@@ -196,19 +204,19 @@ export default function Home() {
 
       {ibero && (
         <Section
-          title={`Checklist · ${open.length} stack${open.length === 1 ? "" : "s"} to finish`}
+          title={`Checklist · ${open.length} bay${open.length === 1 ? "" : "s"} to finish`}
           action={
             <button
               className="text-btn"
               onClick={() => go({ tab: "count", view: "site", site: layoutAssignments()[0].site })}
             >
-              <Map size={16} aria-hidden /> Floor map
+              <MapIcon size={16} aria-hidden /> Floor map
             </button>
           }
         >
-          {(all ? open : open.slice(0, SHOW)).map(stackRow)}
+          {(all ? open : open.slice(0, SHOW)).map(bayRow)}
           {!open.length && (
-            <p className="empty">Every stack in your area is submitted.</p>
+            <p className="empty">Every bay in your area is submitted.</p>
           )}
           {open.length > SHOW && (
             <button
@@ -219,6 +227,9 @@ export default function Home() {
               {all ? "Show fewer" : `Show all ${open.length}`}
             </button>
           )}
+          <button type="button" className="text-btn center" onClick={() => setAddLoc(true)}>
+            <Plus size={16} aria-hidden /> Add a location
+          </button>
         </Section>
       )}
 
@@ -233,7 +244,7 @@ export default function Home() {
             <span>Submitted · {done.length}</span>
             <ChevronDown size={18} aria-hidden />
           </button>
-          {showDone && <div className="group">{done.map(stackRow)}</div>}
+          {showDone && <div className="group">{done.map(bayRow)}</div>}
         </section>
       )}
 
@@ -272,6 +283,8 @@ export default function Home() {
           : `Expected stock from the ${STOCK_TAKE.snapshot} · counts are saved to Dataverse.`}
       </p>
       <p className="slogan">{SLOGAN}</p>
+
+      {addLoc && <AddLocationSheet onClose={() => setAddLoc(false)} />}
     </div>
   );
 }

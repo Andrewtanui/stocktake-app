@@ -101,13 +101,14 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
             key={e.batch}
             lead={<StatusIcon s="match" />}
             title={e.other ? e.category : <Code>{e.outturn}</Code>}
-            sub={e.other ? "Other stock" : "Found here, not expected"}
+            sub={e.other ? "Other stock" : "Found here, not expected · tap to edit"}
             trail={
               <span className="qty">
                 <strong>{unitsOf(e)}</strong>
                 <span>units</span>
               </span>
             }
+            onClick={e.other ? undefined : () => go({ tab: "count", view: "lot", site: code, stack: e.stack, batch: e.batch })}
           />
         ))}
         {!lots.length && !extras.length && <p className="empty">Nothing counted yet. Add the first lot below.</p>}

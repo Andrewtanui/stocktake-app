@@ -3,13 +3,14 @@ import { ChevronDown, EyeOff, PackageSearch, Shuffle, TriangleAlert, Users } fro
 import { useNav } from "../App";
 import { bags60, kgOf, pocketProblem, pocketWarning, unitsOf, withPocket, type Qty } from "../data/calc";
 import {
-  CATEGORIES,
   PACK_TYPES,
   REASONS,
   allLines,
+  bayOf,
   defaultPack,
   elsewhere,
   expectedLots,
+  expectedLotsInBay,
   groupByBatch,
   site,
   type Lot,
@@ -33,32 +34,55 @@ export default function CountLot({
   batch,
   recount,
   from,
+  zone: propZone,
 }: {
   site: SiteCode;
   stack: string;
   batch: string;
   recount?: string;
-  /** Opened from "Count an outturn": saving goes back there for the next tag. */
-  from?: "find";
+  /** "find" = opened from "Count an outturn" (save returns there for the next tag); "stack" = opened from the
+   * location's own outturn search (save returns to that location); "bay" = opened from a bay's checklist, where
+   * `stack` is the bay and the counter sets the zone on this form. Either way there's no next-lot auto-advance. */
+  from?: "find" | "stack" | "bay";
+  /** Starting zone (stack position) when opened from a bay. */
+  zone?: number;
 }) {
   const go = useNav();
   const store = useStore();
   const s = site(code);
   const task = recount ? store.recount(recount) : undefined;
 
-  // Which lot is this? Expected here, found here but expected elsewhere, or not in XBS at all.
-  const here = expectedLots(code, stack);
-  const expected = here.find((l) => l.batch === batch);
-  const unknown = batch.startsWith("FOUND:") ? batch.slice(6) : null;
-  const foundLot: Lot | undefined = expected || unknown ? undefined : groupByBatch(allLines().filter((l) => l.b === batch))[0];
-  const lot = expected ?? foundLot;
-  const outturn = unknown ?? lot!.head.o;
-  const isFound = !expected;
+  // In a bay the counter sets the zone (stack position) here on the form, not in a pop-up first.
+  // `bay` is the row+bay (e.g. "B-07"); `loc` is the full location the count is saved at ("B-07-4").
+  // Everything below keys off `loc`.
+  const bayMode = from === "bay";
+  const bay = bayMode ? stack : bayOf(stack);
+  // My existing count of this lot anywhere in the bay — so editing (incl. correcting the zone) updates
+  // that one record instead of creating a second, and its zone pre-fills the stepper.
+  const bayEntry = bayMode
+    ? store.counts.find((c) => c.site === code && c.batch === batch && c.by === store.me && bayOf(c.stack) === bay)
+    : undefined;
+  const [zone, setZone] = useState<number>(() =>
+    bayMode ? (bayEntry ? Number(bayEntry.stack.split("-").pop()) || 1 : propZone ?? 1) : 0,
+  );
+  const loc = bayMode ? `${bay}-${zone}` : stack;
 
-  const mine = store.entry(code, stack, batch);
-  const theirs = store.entriesAt(code, stack).find((e) => e.batch === batch && e.by !== store.me);
-  const countedElsewhere = store.otherCounts(outturn, code, stack);
-  const xbsElsewhere = lot ? elsewhere(lot.head).filter((x) => !(x.wh === code && (!hasLayout(code) || x.z === stack))) : [];
+  // Which lot is this? Expected here, found here but expected elsewhere, or not in XBS at all.
+  const here = bayMode ? expectedLotsInBay(bay) : expectedLots(code, loc);
+  const expected = here.find((l) => l.batch === batch);
+  const isUnknown = batch.startsWith("FOUND:");
+  const foundLot: Lot | undefined = expected || isUnknown ? undefined : groupByBatch(allLines().filter((l) => l.b === batch))[0];
+  const lot = expected ?? foundLot;
+  const isFound = !expected;
+  // A found / not-listed lot's outturn is editable before submission — the counter may have mistyped it.
+  const [foundOutturn, setFoundOutturn] = useState(isUnknown ? batch.slice(6) : "");
+  const outturn = isUnknown ? foundOutturn.trim().toUpperCase().replace(/\s+/g, "") : lot!.head.o;
+  const saveBatch = isUnknown ? "FOUND:" + outturn : batch;
+
+  const mine = bayMode ? bayEntry : store.entry(code, loc, batch);
+  const theirs = store.entriesAt(code, loc).find((e) => e.batch === batch && e.by !== store.me);
+  const countedElsewhere = store.otherCounts(outturn, code, loc);
+  const xbsElsewhere = lot ? elsewhere(lot.head).filter((x) => !(x.wh === code && (!hasLayout(code) || x.z === loc))) : [];
 
   const [grade, setGrade] = useState(mine?.grade ?? lot?.head.i ?? "AA");
   // Bag size: pre-selected from how XBS packs this lot (no warning shown).
@@ -70,9 +94,8 @@ export default function CountLot({
       : { pack: startPack, bags: 0, pocketBags: 0, pocketKg: 0 },
   );
   const [touched, setTouched] = useState(!!mine && !task);
-  const [category, setCategory] = useState<StockCategory>(
-    mine?.category ?? (lot?.parts.some((p) => p.t === "B") ? "Processing stock" : "Current stock"),
-  );
+  // Stock type isn't shown to counters any more; it's derived (blocked lots count as Processing stock).
+  const category: StockCategory = mine?.category ?? (lot?.parts.some((p) => p.t === "B") ? "Processing stock" : "Current stock");
   const [reason, setReason] = useState<VarianceReason | undefined>(mine?.reason ?? (isFound ? "Bags moved here, not yet received in XBS" : undefined));
   const [note, setNote] = useState(mine?.note ?? "");
   const [photo, setPhoto] = useState<Photo | undefined>(task ? undefined : mine?.photo);
@@ -91,16 +114,17 @@ export default function CountLot({
   const [okPocketKg, setOkPocketKg] = useState<number | null>(mine && !task ? mine.pocketKg : null);
   const needsConfirm = !!warning && okPocketKg !== q.pocketKg;
   const blind = !!task;
-  const canSave = touched && !problem && !needsConfirm;
+  const canSave = touched && !problem && !needsConfirm && (!isUnknown || outturn.length >= 4);
   const nextLot = !s.thirdParty && !from
-    ? here.find((l) => l.batch !== batch && !store.entriesAt(code, stack).some((e) => e.batch === l.batch))
+    ? here.find((l) => l.batch !== batch && !store.entriesAt(code, loc).some((e) => e.batch === l.batch))
     : undefined;
 
   const save = (next?: boolean) => {
     store.saveCount({
+      id: mine?.id,
       site: code,
-      stack,
-      batch,
+      stack: loc,
+      batch: saveBatch,
       outturn,
       grade,
       category,
@@ -112,9 +136,11 @@ export default function CountLot({
       recount,
     });
     if (task) go({ tab: "recounts" });
-    else if (from) go({ tab: "count", view: "find" });
-    else if (next && nextLot) go({ tab: "count", view: "lot", site: code, stack, batch: nextLot.batch });
-    else go({ tab: "count", view: "stack", site: code, stack });
+    else if (from === "find") go({ tab: "count", view: "find" });
+    else if (from === "stack") go({ tab: "count", view: "stack", site: code, stack: loc });
+    else if (from === "bay") go({ tab: "count", view: "bay", site: code, bay });
+    else if (next && nextLot) go({ tab: "count", view: "lot", site: code, stack: loc, batch: nextLot.batch });
+    else go({ tab: "count", view: "stack", site: code, stack: loc });
   };
 
   const status = !touched ? <Pill>Not counted yet</Pill> : <Pill tone="info">Ready to save</Pill>;
@@ -125,13 +151,15 @@ export default function CountLot({
         back={
           task
             ? { label: "Recounts", onClick: () => go({ tab: "recounts" }) }
-            : from
+            : from === "find"
               ? { label: "Outturn", onClick: () => go({ tab: "count", view: "find" }) }
-              : { label: stack, onClick: () => go({ tab: "count", view: "stack", site: code, stack }) }
+              : from === "bay"
+                ? { label: bay, onClick: () => go({ tab: "count", view: "bay", site: code, bay }) }
+                : { label: stack, onClick: () => go({ tab: "count", view: "stack", site: code, stack }) }
         }
         title={outturn}
         code
-        sub={[from ? `at ${stack}` : undefined, lot?.head.i ?? grade, lot?.head.bn, lot?.head.g].filter(Boolean).join(" · ")}
+        sub={[from ? `at ${loc}` : undefined, lot?.head.i ?? grade, lot?.head.bn, lot?.head.g].filter(Boolean).join(" · ")}
       />
 
       {blind && (
@@ -155,14 +183,28 @@ export default function CountLot({
           only the bags here.
         </Notice>
       )}
-      {isFound && (
-        <Notice tone="warn" icon={<PackageSearch size={18} />} title="Not expected here">
-          {unknown ? "This outturn isn't in XBS. " : ""}Count it; your supervisor will check it.
-        </Notice>
-      )}
+      {/* No "not expected here" notice: whether a lot belongs here is worked out in the background
+          (saved with found=true) and surfaced to the supervisor at Level 1, never to the blind counter. */}
 
       <section className="card">
-        {unknown && (
+        {isUnknown && (
+          <label className="field">
+            <span className="label">Outturn on the bag tag</span>
+            <input
+              className="input"
+              value={foundOutturn}
+              onChange={(e) => {
+                setFoundOutturn(e.target.value);
+                setTouched(true);
+              }}
+              placeholder="e.g. 12KN0015"
+              autoComplete="off"
+              spellCheck={false}
+              style={{ fontFamily: "var(--font-code)", textTransform: "uppercase", letterSpacing: "0.02em" }}
+            />
+          </label>
+        )}
+        {isUnknown && (
           <label className="field">
             <span className="label">Grade on the bag</span>
             <select className="input" value={grade} onChange={(e) => setGrade(e.target.value)}>
@@ -171,6 +213,17 @@ export default function CountLot({
               ))}
             </select>
           </label>
+        )}
+
+        {bayMode && (
+          <Stepper
+            id="zone"
+            size="md"
+            label="Zone (stack position)"
+            value={zone}
+            onChange={(v) => setZone(Math.max(1, Math.min(18, Math.round(v))))}
+            hint="Where the bags actually are · 1–18"
+          />
         )}
 
         <div className="field">
@@ -243,40 +296,16 @@ export default function CountLot({
 
       <section className="section">
         <button type="button" className="disclosure" aria-expanded={more} onClick={() => setMore((v) => !v)}>
-          <span>Note, photo and lot details</span>
+          <span>Note and photo</span>
           <ChevronDown size={18} aria-hidden />
         </button>
         {more && (
           <div className="card">
             <label className="field">
-              <span className="label">Stock type</span>
-              <select className="input" value={category} onChange={(e) => setCategory(e.target.value as StockCategory)}>
-                {CATEGORIES.slice(0, 3).map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
               <span className="label">Note for the supervisor</span>
               <textarea className="input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Torn bags, re-stacked, tag faded…" />
             </label>
-            <PhotoField label="Photo of the tag" name={`${outturn} ${stack}`} value={photo} saved={!task && mine?.hasPhoto} onChange={setPhoto} />
-            {lot && !blind && (
-              <dl className="kv">
-                <dt>Batch</dt>
-                <dd className="code">{lot.batch}</dd>
-                <dt>Warrant</dt>
-                <dd className="code">{lot.head.wr ?? "—"}</dd>
-                <dt>Basket</dt>
-                <dd>{lot.head.bc ? `${lot.head.bc} ${lot.head.bn}` : "—"}</dd>
-                {lot.head.so && (
-                  <>
-                    <dt>Contract</dt>
-                    <dd>{lot.head.so}</dd>
-                  </>
-                )}
-              </dl>
-            )}
+            <PhotoField label="Photo of the tag (optional)" name={`${outturn} ${loc}`} value={photo} saved={!task && mine?.hasPhoto} onChange={setPhoto} />
           </div>
         )}
       </section>
@@ -305,7 +334,7 @@ export default function CountLot({
           </button>
         )}
         <button className="btn btn-primary btn-lg btn-grow" disabled={!canSave} onClick={() => save(true)}>
-          {task ? "Save recount" : from ? "Save & next outturn" : nextLot ? "Save & next lot" : "Save"}
+          {task ? "Save recount" : from === "find" ? "Save & next outturn" : nextLot ? "Save & next lot" : "Save"}
         </button>
       </ActionBar>
     </div>
