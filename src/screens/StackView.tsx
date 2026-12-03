@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { CircleCheck, CloudOff, Layers, PackagePlus, Plus, Undo2 } from "lucide-react";
+import { CircleCheck, CloudOff, Layers, PackagePlus, Plus, Search, Undo2 } from "lucide-react";
 import { useNav } from "../App";
 import { unitsOf } from "../data/calc";
-import { elsewhere, expectedLots, site, zoneWords } from "../data/repository";
+import { elsewhere, expectedLots, groupByBatch, linesAt, site, zoneWords } from "../data/repository";
 import { useStore } from "../data/store";
 import type { SiteCode } from "../data/types";
-import { ActionBar, Code, Notice, PageHead, Progress, Row, Section, Sheet, StatusIcon, n } from "../ui/kit";
+import { ActionBar, Code, Notice, PageHead, Pill, Progress, Row, Section, Sheet, StatusIcon, n } from "../ui/kit";
 
 export default function StackView({ site: code, stack }: { site: SiteCode; stack: string }) {
   const go = useNav();
@@ -13,6 +13,7 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
   const s = site(code);
   const [confirm, setConfirm] = useState(false);
   const [comment, setComment] = useState("");
+  const [q, setQ] = useState("");
 
   const entries = store.entriesAt(code, stack);
   const state = store.stackState(code, stack);
@@ -25,6 +26,14 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
   const entryFor = (batch: string) => entries.find((e) => e.batch === batch && e.by === store.me) ?? entries.find((e) => e.batch === batch);
   const done = lots.filter((l) => entryFor(l.batch)).length;
   const left = lots.length - done;
+  // Third party: search XBS's lots at this site and count one straight away (inline, like the monthly flow).
+  const t = q.trim().toUpperCase().replace(/\s+/g, "");
+  const matches =
+    s.thirdParty && t.length >= 2
+      ? groupByBatch(linesAt(code).filter((l) => l.t === "W"))
+          .filter((l) => l.head.o.includes(t) || (l.head.g ?? "").toUpperCase().includes(t))
+          .slice(0, 8)
+      : [];
   const back = s.thirdParty
     ? { label: s.short, onClick: () => go({ tab: "count", view: "site", site: code }) }
     : { label: "Floor map", onClick: () => go({ tab: "count", view: "site", site: code }) };
@@ -58,6 +67,7 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
         </Notice>
       )}
 
+      <div data-tour="stack-lots">
       <Section title={s.thirdParty ? "Counted on this stack" : "Lots on this stack"}>
         {lots.map((lot) => {
           const e = entryFor(lot.batch);
@@ -78,7 +88,7 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
               }
               sub={
                 <>
-                  {[mineHere ? "Counted" : e ? undefined : [lot.head.bn, lot.head.g].filter(Boolean).join(" · ") || "Not counted yet", ...notes]
+                  {[mineHere ? "Counted" : e ? undefined : [lot.head.g].filter(Boolean).join(" · ") || "Not counted yet", ...notes]
                     .filter(Boolean)
                     .join(" · ")}
                   {e && !e.synced && <CloudOff size={13} className="inline-icon" aria-hidden />}
@@ -113,16 +123,45 @@ export default function StackView({ site: code, stack }: { site: SiteCode; stack
         ))}
         {!lots.length && !extras.length && <p className="empty">Nothing counted yet. Add the first lot below.</p>}
       </Section>
+      </div>
+
+      {!locked && s.thirdParty && (
+        <>
+          <div className="searchbar searchbar-lg">
+            <Search size={20} aria-hidden />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search an outturn to count" aria-label="Outturn" autoComplete="off" spellCheck={false} />
+          </div>
+          {matches.length > 0 && (
+            <Section title="Matches in XBS">
+              {matches.map((l) => {
+                const here = entries.some((e) => e.batch === l.batch);
+                return (
+                  <Row
+                    key={l.batch}
+                    title={<Code>{l.head.o}</Code>}
+                    sub={[l.head.i, l.head.g].filter(Boolean).join(" · ")}
+                    trail={here ? <Pill tone="ok">Counted</Pill> : undefined}
+                    onClick={() => go({ tab: "count", view: "lot", site: code, stack, batch: l.batch })}
+                  />
+                );
+              })}
+            </Section>
+          )}
+          {t.length >= 2 && matches.length === 0 && <p className="empty">No match in XBS at {s.short}. Count it under Sweepings &amp; other if it belongs there.</p>}
+        </>
+      )}
 
       {!locked && (
         <div className="tile-row">
-          <button className="tile" onClick={() => go({ tab: "count", view: "add", site: code, stack })}>
-            <Plus size={20} aria-hidden />
-            <span>{s.thirdParty ? "Add a lot" : "Lot not listed"}</span>
-          </button>
-          <button className="tile" onClick={() => go({ tab: "count", view: "other", site: code, stack })}>
+          {!s.thirdParty && (
+            <button className="tile" onClick={() => go({ tab: "count", view: "add", site: code, stack })}>
+              <Plus size={20} aria-hidden />
+              <span>Lot not listed</span>
+            </button>
+          )}
+          <button className="tile" style={s.thirdParty ? { gridColumn: "1 / -1" } : undefined} onClick={() => go({ tab: "count", view: "other", site: code, stack })}>
             <PackagePlus size={20} aria-hidden />
-            <span>Sweepings & other</span>
+            <span>Sweepings &amp; other</span>
           </button>
         </div>
       )}

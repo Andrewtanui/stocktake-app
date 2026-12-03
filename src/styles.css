@@ -87,6 +87,9 @@ p { margin: 0; }
 /* ---------- cards, sections, rows ---------- */
 .card { display: flex; flex-direction: column; gap: 20px; padding: 18px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--card-shadow); }
 .section { display: flex; flex-direction: column; gap: 8px; }
+/* A locked (submitted) count: the fieldset disables every control inside while leaving layout untouched. */
+.form-lock { display: contents; border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.form-lock:disabled .card, .form-lock:disabled .section { opacity: 0.6; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; min-height: 28px; }
 .section-title { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
 .section-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); }
@@ -157,6 +160,9 @@ button.row:active, label.row:active { background: var(--page); }
 .btn-lg { height: 56px; font-size: 17px; }
 .btn-sm { height: 36px; padding: 0 14px; font-size: 14px; border-radius: var(--r-sm); }
 .btn-block { width: 100%; }
+/* Outlined (white fill, green border): a prominent secondary action that stands apart from the filled primary. */
+.btn-outline { background: var(--brand-white); color: var(--brand-neumann-green); box-shadow: inset 0 0 0 1.5px var(--brand-neumann-green); }
+.btn-outline:hover { background: var(--green-tint); }
 .btn-grow { flex: 1; }
 .btn-pair { display: flex; gap: 8px; }
 .text-btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--brand-neumann-green); font-size: 14px; font-weight: 700; }
@@ -275,6 +281,7 @@ textarea.input { resize: vertical; }
 .floor-bay { font-size: 10.5px; font-weight: 700; color: var(--ink-3); text-align: center; }
 .floor-rowlabel { display: grid; place-items: center; font-size: 13px; font-weight: 800; color: var(--ink-2); border-radius: 6px; }
 .floor-rowlabel.mine { background: var(--brand-neumann-green); color: var(--brand-white); }
+.floor-bay.mine { background: var(--brand-neumann-green); color: var(--brand-white); border-radius: 6px; }
 .cell { aspect-ratio: 1; border: 0; border-radius: 6px; padding: 0; }
 .cell.s-todo { background: color-mix(in srgb, var(--brand-black) 8%, var(--brand-white)); }
 .cell.s-done { background: var(--brand-fresh-green); }
@@ -358,3 +365,83 @@ textarea.input { resize: vertical; }
 .radio-group { border: 0; padding: 0; margin: 0; min-width: 0; }
 .radio-line { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; }
 .radio-line input { width: 20px; height: 20px; accent-color: var(--brand-neumann-green); }
+
+/* ---------- counter tour (welcome carousel) ---------- */
+.help-btn { background: transparent; color: var(--brand-white); }
+.help-btn:hover { background: color-mix(in srgb, var(--brand-white) 16%, transparent); }
+
+.tour-backdrop {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  padding: max(16px, env(safe-area-inset-left, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  padding-top: calc(16px + env(safe-area-inset-top, 0px));
+  background: color-mix(in srgb, var(--brand-black) 55%, transparent); animation: fade 0.15s;
+}
+.tour-card {
+  position: relative; width: 100%; max-width: 380px; background: var(--surface); color: var(--text);
+  border-radius: 16px; padding: 28px 22px 18px; text-align: center; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+  animation: tour-pop 0.18s ease-out;
+}
+@keyframes tour-pop { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+.tour-skip {
+  position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; color: var(--text-muted); font-size: 14px; padding: 6px 8px; min-height: 40px;
+}
+.tour-art {
+  width: 72px; height: 72px; margin: 4px auto 14px; display: grid; place-items: center; border-radius: 50%;
+  color: var(--brand-white); background: var(--gradient-fresh);
+}
+.tour-title { margin: 0 0 8px; font-size: 20px; font-weight: 700; text-wrap: balance; }
+.tour-body { margin: 0; font-size: 15.5px; line-height: 1.5; color: var(--text-muted); min-height: 72px; }
+.tour-body strong { color: var(--text); }
+.tour-body svg { vertical-align: -2px; }
+.tour-dots { display: flex; justify-content: center; gap: 7px; margin: 18px 0 14px; }
+.tour-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); transition: background 0.15s, width 0.15s; }
+.tour-dot.on { width: 20px; border-radius: 4px; background: var(--brand-neumann-green); }
+.tour-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tour-back, .tour-next {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 18px; border-radius: 10px;
+  font-size: 16px; font-weight: 600; border: 0;
+}
+.tour-back { background: transparent; color: var(--text-muted); padding-left: 8px; }
+.tour-back:disabled { opacity: 0; pointer-events: none; }
+.tour-next { background: var(--action); color: var(--action-text); }
+.tour-count { font-size: 13px; color: var(--text-muted); }
+
+/* ---------- help menu (? sheet) ---------- */
+.help-menu { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 8px; }
+.help-item {
+  display: flex; align-items: center; gap: 14px; text-align: left; width: 100%; min-height: 60px;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+}
+.help-item svg { color: var(--brand-neumann-green); flex: none; }
+.help-item span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.help-item strong { font-size: 16px; }
+.help-item small { font-size: 13px; color: var(--text-muted); }
+
+/* ---------- coach marks (spotlight walkthrough) ---------- */
+.coach { position: fixed; inset: 0; z-index: 70; }
+.coach-catch { position: absolute; inset: 0; } /* blocks taps on the app behind */
+.coach-spot {
+  position: fixed; border-radius: 12px; pointer-events: none;
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--brand-black) 62%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--brand-white) 85%, transparent); outline-offset: 0;
+  transition: top 0.18s, left 0.18s, width 0.18s, height 0.18s;
+}
+.coach-callout {
+  position: fixed; left: 50%; transform: translateX(-50%); width: calc(100vw - 32px); max-width: 360px;
+  background: var(--surface); color: var(--text); border-radius: 14px; padding: 16px 16px 12px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32); animation: tour-pop 0.16s ease-out;
+}
+.coach-skip { position: absolute; top: 8px; right: 8px; border: 0; background: transparent; color: var(--text-muted); padding: 6px; min-height: 36px; }
+.coach-title { display: block; font-size: 16px; font-weight: 700; padding-right: 28px; }
+.coach-body { margin: 6px 0 0; font-size: 14.5px; line-height: 1.45; color: var(--text-muted); }
+.coach-body strong { color: var(--text); }
+.coach-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.coach-back, .coach-next {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 16px; border-radius: 10px;
+  font-size: 15px; font-weight: 600; border: 0;
+}
+.coach-back { background: transparent; color: var(--text-muted); padding-left: 6px; }
+.coach-back:disabled { opacity: 0; pointer-events: none; }
+.coach-next { background: var(--action); color: var(--action-text); }
+.coach-count { font-size: 12.5px; color: var(--text-muted); }

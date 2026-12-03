@@ -62,6 +62,8 @@ export const layoutSites = () => SITES.filter((x) => hasLayout(x.code));
 export const stackSite = (z: string): SiteCode => (zoneSite(z) as SiteCode | undefined) ?? "IBR";
 /** "Ibero row D, bays 1–7 · AGL whole site" */
 export const myAreaWords = () => ASSIGNMENTS.map((a) => a.label).join(" · ");
+/** 100% (zero-out) only: the crew this counter is on (every assignment shares it). Undefined otherwise. */
+export const myRole = (): "dispatch" | "receive" | undefined => ASSIGNMENTS.find((a) => a.role)?.role;
 
 /**
  * Is this Ibero stack mine? With sections (random allocation) a stack is mine when
@@ -82,12 +84,18 @@ export function isMyBay(row: string, bay: number, at: SiteCode = "IBR") {
   if (!a.sections.length) return a.rows.includes(row);
   return a.sections.some((t) => {
     const s = parseSection(t, at);
-    return !!s && !s.between && s.row === row && bay >= s.bayFrom && bay <= s.bayTo;
+    if (!s) return false;
+    if (s.bay != null) return bay === s.bay; // ISS-53 bay column: the whole bay, any row
+    return !s.between && s.row === row && bay >= s.bayFrom && bay <= s.bayTo;
   });
 }
 
-/** Rows I count in, in this building (highlighted on the floor map). */
+/** Rows I count in, in this building (highlighted on the floor map). Empty for ISS-53 bay-column allocation. */
 export const myRows = (at: SiteCode = "IBR") => iberoAssignment(at)?.rows ?? [];
+
+/** ISS-53: the whole bay columns I'm allocated in this building (empty for old row-based assignments). */
+export const myBayCols = (at: SiteCode = "IBR"): number[] =>
+  (iberoAssignment(at)?.sections ?? []).map((t) => parseSection(t, at)?.bay).filter((b): b is number => b != null);
 
 export const site = (c: SiteCode) => SITES.find((s) => s.code === c)!;
 
@@ -121,6 +129,9 @@ export const CATEGORIES: StockCategory[] = [
  * sub-products first (Finance's "Subproducts" line: ex-office, sweepings, franchise), then the rest.
  */
 export const OTHER_CATEGORIES: StockCategory[] = ["Ex-office stock", "Sweepings", "Franchise", "Loose bags", "Disputed stock", "Direct purchase (not in XBS)"];
+// Sub-products (the subproducts register covers these; not physically counted unless XBS holds them).
+// Hidden on third-party sites — they're Ibero warehouse categories, not third-party stock.
+export const SUBPRODUCT_CATEGORIES: StockCategory[] = ["Ex-office stock", "Sweepings", "Franchise"];
 /** Ex-office sweepings are graded Type 1, 2 or 3 (the warehouse's sub-products report). */
 export const EX_OFFICE_TYPES = ["TYPE 1", "TYPE 2", "TYPE 3"];
 
@@ -192,9 +203,11 @@ export function readLocation(input: string, at: SiteCode = "IBR"): { row: string
  * accepted: the code must fit one of Ibero's floor plans (rows, bays, zones 1–18), so a typo
  * like "D-05/07" or zone 25 is caught here rather than at the reconciliation.
  */
-export function locationCode(input: string, zone: number): string | null {
+export function locationCode(input: string, zone: number, at?: SiteCode): string | null {
   const t = input.trim().toUpperCase().replace(/\s+/g, "");
-  const fits = (z: string) => layoutSites().some((x) => zoneFits(z, x.code));
+  // Scoped to one building when `at` is given (the receiver picks the destination warehouse first),
+  // so a bay is validated against that building's floor plan and not merged into the other one.
+  const fits = (z: string) => (at ? zoneFits(z, at) : layoutSites().some((x) => zoneFits(z, x.code)));
   if (parseZone(t)) return fits(t) ? t : null;
   const m = t.match(/^([A-Z])(?:\/([A-Z]))?-?0*(\d{1,2})(?:\/0*(\d{1,2}))?$/);
   if (!m || zone < 1) return null;

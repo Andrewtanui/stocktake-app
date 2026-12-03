@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, EyeOff, PackageSearch, Shuffle, TriangleAlert, Users } from "lucide-react";
+import { ChevronDown, EyeOff, Lock, PackageSearch, Shuffle, TriangleAlert, Users } from "lucide-react";
 import { useNav } from "../App";
 import { bags60, kgOf, pocketProblem, pocketWarning, unitsOf, withPocket, type Qty } from "../data/calc";
 import {
@@ -114,7 +114,13 @@ export default function CountLot({
   const [okPocketKg, setOkPocketKg] = useState<number | null>(mine && !task ? mine.pocketKg : null);
   const needsConfirm = !!warning && okPocketKg !== q.pocketKg;
   const blind = !!task;
-  const canSave = touched && !problem && !needsConfirm && (!isUnknown || outturn.length >= 4);
+  // A submitted (or approved) count is read-only: it can only change after the supervisor sends the bay
+  // back (which reopens it as rejected). A sanctioned recount task is always editable; a sent-back
+  // (rejected) stack stays editable so the counter can fix it.
+  const lockStack = mine?.stack ?? loc;
+  const lockState = store.stackState(code, lockStack)?.state;
+  const submittedLock = !task && (lockState === "submitted" || lockState === "approved");
+  const canSave = touched && !problem && !needsConfirm && !submittedLock && (!isUnknown || outturn.length >= 4);
   const nextLot = !s.thirdParty && !from
     ? here.find((l) => l.batch !== batch && !store.entriesAt(code, loc).some((e) => e.batch === l.batch))
     : undefined;
@@ -159,12 +165,17 @@ export default function CountLot({
         }
         title={outturn}
         code
-        sub={[from ? `at ${loc}` : undefined, lot?.head.i ?? grade, lot?.head.bn, lot?.head.g].filter(Boolean).join(" · ")}
+        sub={[from ? `at ${loc}` : undefined, lot?.head.i ?? grade, lot?.head.g].filter(Boolean).join(" · ")}
       />
 
       {blind && (
         <Notice tone="info" icon={<EyeOff size={18} />} title="Blind recount">
           {task!.why}
+        </Notice>
+      )}
+      {submittedLock && (
+        <Notice tone="info" icon={<Lock size={18} />} title="Submitted — locked">
+          This {bayMode ? "bay was" : "count was"} already submitted. Ask your supervisor to send it back if it needs to change.
         </Notice>
       )}
       {theirs && !task && (
@@ -186,6 +197,8 @@ export default function CountLot({
       {/* No "not expected here" notice: whether a lot belongs here is worked out in the background
           (saved with found=true) and surfaced to the supervisor at Level 1, never to the blind counter. */}
 
+      {/* When submitted, every input is disabled (not just Save) so the figures can't be touched. */}
+      <fieldset className="form-lock" disabled={submittedLock}>
       <section className="card">
         {isUnknown && (
           <label className="field">
@@ -226,7 +239,7 @@ export default function CountLot({
           />
         )}
 
-        <div className="field">
+        <div className="field" data-tour="lot-bagsize">
           <span className="label">Bag size</span>
           <Segmented<PackType["id"]>
             label="Bag size"
@@ -236,13 +249,16 @@ export default function CountLot({
           />
         </div>
 
+        <div data-tour="lot-bags">
         <Stepper
           id="bags"
           label="Full bags"
           value={q.bags}
           onChange={(v) => set({ bags: v })}
         />
+        </div>
 
+        <div data-tour="lot-pocket">
         <Stepper
           id="pocketKg"
           size="md"
@@ -251,6 +267,7 @@ export default function CountLot({
           onChange={(v) => set(withPocket(q, Math.round(v)))}
           hint="One odd bag, whole kg · 0 if none"
         />
+        </div>
 
         {problem && (
           <p className="hint hint-crit" role="alert">
@@ -273,6 +290,14 @@ export default function CountLot({
           </div>
         )}
       </section>
+
+      {/* Can't find an expected lot here? A prominent, full-width button right under the count so it's
+          seen at once — tapping it lets the counter save the lot as not found (0), instead of skipping it. */}
+      {!touched && !isFound && !submittedLock && !s.thirdParty && (
+        <button type="button" className="btn btn-outline btn-lg btn-block" onClick={() => setTouched(true)}>
+          <PackageSearch size={20} aria-hidden /> I can't find this lot
+        </button>
+      )}
 
       {/* Optional on every lot, so it says nothing about whether the count matches. */}
       <section className="section">
@@ -309,13 +334,9 @@ export default function CountLot({
           </div>
         )}
       </section>
+      </fieldset>
 
-      {!touched && !isFound && (
-        <button type="button" className="text-btn center" onClick={() => setTouched(true)}>
-          <PackageSearch size={16} aria-hidden /> I can't find this lot
-        </button>
-      )}
-      {mine && !task && <p className="footnote">You saved this at {mine.at}. Saving again replaces it.</p>}
+      {mine && !task && !submittedLock && <p className="footnote">You saved this at {mine.at}. Saving again replaces it.</p>}
 
       <ActionBar
         summary={

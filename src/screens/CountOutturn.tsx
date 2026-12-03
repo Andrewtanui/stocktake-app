@@ -49,7 +49,7 @@ export default function CountOutturn({ where: bay = "" }: { where?: string }) {
           back={{ label: "Outturn", onClick: () => setPicked(null) }}
           title={picked.outturn}
           code
-          sub={picked.lot ? [picked.lot.head.i, picked.lot.head.bn, picked.lot.head.g].filter(Boolean).join(" · ") : "Not in XBS — found stock"}
+          sub={picked.lot ? [picked.lot.head.i, picked.lot.head.g].filter(Boolean).join(" · ") : "Not in XBS — found stock"}
         />
 
         {known.length > 0 && (

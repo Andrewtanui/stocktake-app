@@ -29,6 +29,8 @@ export interface CountEntry extends Qty {
   /** Direct purchases: contract or delivery note the bags arrived on. */
   reference?: string;
   recount?: string;
+  /** 100% (zero-out) only: the crew that made this count (Dispatch or Receive). Undefined on Monthly/Ad hoc. */
+  role?: "dispatch" | "receive";
   /** A new photo of the tag, waiting to be sent with this line. */
   photo?: Photo;
   /** A photo is already stored for this line. */

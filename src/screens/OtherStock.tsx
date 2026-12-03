@@ -2,7 +2,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { useNav } from "../App";
 import { bags60, kgOf, pocketProblem, pocketWarning, unitsOf, withPocket, type Qty } from "../data/calc";
-import { EX_OFFICE_TYPES, OTHER_CATEGORIES, PACK_TYPES } from "../data/repository";
+import { EX_OFFICE_TYPES, OTHER_CATEGORIES, PACK_TYPES, SUBPRODUCT_CATEGORIES, site } from "../data/repository";
 import { useStore } from "../data/store";
 import type { PackType, SiteCode, StockCategory } from "../data/types";
 import { ActionBar, PageHead, Segmented, Stepper, n } from "../ui/kit";
@@ -25,7 +25,10 @@ const franchiseRef = (x: string) => {
 export default function OtherStock({ site: code, stack }: { site: SiteCode; stack: string }) {
   const go = useNav();
   const store = useStore();
-  const [category, setCategory] = useState<StockCategory>("Ex-office stock");
+  // Third-party sites don't count sub-products (ex-office / sweepings / franchise are Ibero warehouse
+  // categories, tracked in the subproducts register); offer only the remaining "other" categories.
+  const categories = site(code).thirdParty ? OTHER_CATEGORIES.filter((c) => !SUBPRODUCT_CATEGORIES.includes(c)) : OTHER_CATEGORIES;
+  const [category, setCategory] = useState<StockCategory>(categories[0]);
   const [type, setType] = useState(EX_OFFICE_TYPES[0]);
   const [grade, setGrade] = useState("");
   const [ref, setRef] = useState("");
@@ -53,7 +56,7 @@ export default function OtherStock({ site: code, stack }: { site: SiteCode; stac
           <h2 className="section-title">What is it?</h2>
         </div>
         <div className="group" role="radiogroup" aria-label="Kind of stock">
-          {OTHER_CATEGORIES.map((c) => (
+          {categories.map((c) => (
             <label key={c} className="row row-radio">
               <input type="radio" name="cat" checked={category === c} onChange={() => setCategory(c)} />
               <span className="row-main">

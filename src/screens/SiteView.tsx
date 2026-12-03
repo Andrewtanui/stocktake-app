@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { CircleCheck, CircleSlash, Flag, Lock, MapPin, MapPinOff, Plus, ScanLine, Search } from "lucide-react";
+import { CircleCheck, CircleSlash, Flag, MapPin, MapPinOff, Plus, ScanLine, Search } from "lucide-react";
 import { useNav } from "../App";
-import { bayCode, bayOf, gridCode, iberoGrid, isMyBay, isMyStack, layoutHint, layoutSites, linesAt, myRows, mySites, readLocation, site } from "../data/repository";
+import { bayCode, bayOf, gridCode, iberoGrid, isMyBay, isMyStack, layoutHint, layoutSites, linesAt, myBayCols, myRows, mySites, readLocation, site } from "../data/repository";
 import { layoutOf } from "../shared/sections";
 import { EMPTY_STACK } from "../data/source";
 import { useStore } from "../data/store";
 import type { SiteCode, StackStatus, ZoneCell } from "../data/types";
-import { Code, Notice, PageHead, Row, STATUS_LABEL, Section, Sheet, StatusIcon, n } from "../ui/kit";
+import { Code, Notice, PageHead, Row, STATUS_LABEL, Section, Sheet, n } from "../ui/kit";
 import { AddLocationSheet } from "../ui/AddLocation";
 
 export default function SiteView({ code }: { code: SiteCode }) {
@@ -87,7 +87,7 @@ function FloorMap({ code, back }: { code: SiteCode; back: { label: string; onCli
         <div className="floor" role="grid" aria-label={`${site(code).name} floor map`} style={{ gridTemplateColumns: `22px repeat(${bays.length}, minmax(18px, 1fr))` }}>
           <div />
           {bays.map((b) => (
-            <div key={b} className="floor-bay">
+            <div key={b} className={"floor-bay" + (myBayCols(code).includes(b) ? " mine" : "")}>
               {b}
             </div>
           ))}
@@ -185,10 +185,9 @@ function ThirdParty({ code, back }: { code: SiteCode; back: { label: string; onC
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
-  const [q, setQ] = useState("");
   const counted = new Set(store.counts.filter((c) => c.site === code).map((c) => c.outturn));
-  const t = q.trim().toUpperCase();
-  const shown = lots.filter((l) => !t || l.o.includes(t) || (l.g ?? "").includes(t) || l.i.includes(t));
+  // Lots XBS expects here that nobody counted — shown when finishing so the counter confirms knowingly.
+  const notCounted = [...new Set(lots.filter((l) => !counted.has(l.o)).map((l) => l.o))];
 
   return (
     <div className="page">
@@ -252,35 +251,19 @@ function ThirdParty({ code, back }: { code: SiteCode; back: { label: string; onC
         )}
       </Section>
 
-      <Section
-        title="Lots XBS expects here"
-        action={
-          <span className="section-meta">
-            <Lock size={13} aria-hidden /> Pick from list only
-          </span>
-        }
-      >
-        <div className="searchbar searchbar-inset">
-          <Search size={18} aria-hidden />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Outturn, grower or grade" aria-label="Search lots" />
-        </div>
-        {shown.slice(0, 25).map((l) => (
-          <Row
-            key={l.b}
-            lead={<StatusIcon s={counted.has(l.o) ? "match" : "todo"} />}
-            title={<Code>{l.o}</Code>}
-            sub={`${l.i}${l.g ? " · " + l.g : ""}`}
-            trail={counted.has(l.o) ? <span className="muted">Counted</span> : undefined}
-          />
-        ))}
-        {shown.length > 25 && <p className="empty">{n(shown.length - 25)} more — search to narrow.</p>}
-      </Section>
-
       {finishing && (
         <Sheet title={`Finish counting at ${s.short}?`} onClose={() => setFinishing(false)}>
           <p className="hint">
-            Only when you've counted every stack at {s.short}. Lots XBS expects here that you didn't count will show to your supervisor as not found.
+            Count every stack you can see first. When you finish, {notCounted.length === 0 ? "every lot XBS expects here has been counted." : `these ${notCounted.length} lot${notCounted.length === 1 ? "" : "s"} XBS expects here that you didn't count are reported to your supervisor as not found:`}
           </p>
+          {notCounted.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, maxHeight: 180, overflowY: "auto", margin: "10px 0" }}>
+              {notCounted.slice(0, 40).map((o) => (
+                <Code key={o}>{o}</Code>
+              ))}
+              {notCounted.length > 40 && <span className="muted small">+{n(notCounted.length - 40)} more</span>}
+            </div>
+          )}
           <button
             className="btn btn-primary btn-lg"
             onClick={() => {
@@ -288,7 +271,7 @@ function ThirdParty({ code, back }: { code: SiteCode; back: { label: string; onC
               setFinishing(false);
             }}
           >
-            Finish {s.short}
+            {notCounted.length > 0 ? `Finish — flag ${notCounted.length} as not found` : `Finish ${s.short}`}
           </button>
         </Sheet>
       )}

@@ -36,7 +36,8 @@ export default function BayView({ site: code, bay }: { site: SiteCode; bay: stri
   const submitCount = lots.length > 0 ? done : extras.length;
   const zoneOf = (loc: string) => loc.split("-").pop();
 
-  const zones = [...new Set(mine.map((c) => c.stack))];
+  // My own stacks only — another counter's count in this bay must not control whether my bay is locked.
+  const zones = [...new Set(mine.filter((c) => c.by === store.me).map((c) => c.stack))];
   const locked =
     zones.length > 0 &&
     zones.every((z) => {
@@ -81,7 +82,7 @@ export default function BayView({ site: code, bay }: { site: SiteCode; bay: stri
             ? `Counted · zone ${zoneOf(e.stack)}`
             : away
               ? `Counted · ${away.by === store.me ? "you" : away.by} at ${away.stack}`
-              : [lot.head.bn, lot.head.g].filter(Boolean).join(" · ") || "Not counted yet"
+              : [lot.head.g].filter(Boolean).join(" · ") || "Not counted yet"
         }
         trail={
           e ? (
@@ -170,6 +171,7 @@ export default function BayView({ site: code, bay }: { site: SiteCode; bay: stri
           {!hereMatches.length && !elsewhereMatches.length && !showFound && <p className="empty">No match for “{t}”. Keep typing the outturn.</p>}
         </>
       ) : (
+        <div data-tour="bay-lots">
         <Section title="Lots in this bay">
           {lots.map(lotRow)}
           {extras.map((e) => (
@@ -193,10 +195,11 @@ export default function BayView({ site: code, bay }: { site: SiteCode; bay: stri
           ))}
           {!lots.length && !extras.length && <p className="empty">No lots expected in this bay. Search the outturn to count found stock.</p>}
         </Section>
+        </div>
       )}
 
       {!locked && !searching && (
-        <div className="tile-row" style={{ gridTemplateColumns: "1fr" }}>
+        <div className="tile-row" data-tour="bay-other" style={{ gridTemplateColumns: "1fr" }}>
           <button className="tile" onClick={() => go({ tab: "count", view: "other", site: code, stack: `${bay}-1` })}>
             <PackagePlus size={20} aria-hidden />
             <span>Sweepings & other</span>

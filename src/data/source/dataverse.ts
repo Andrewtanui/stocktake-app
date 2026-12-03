@@ -28,7 +28,8 @@ import { Stk_settingsService } from "../../generated/services/Stk_settingsServic
 import { Stk_xbsimportsService } from "../../generated/services/Stk_xbsimportsService";
 import { Stk_xbslinesService } from "../../generated/services/Stk_xbslinesService";
 import { SystemusersService } from "../../generated/services/SystemusersService";
-import { Stk_countlinesstk_category, Stk_countlinesstk_reason } from "../../generated/models/Stk_countlinesModel";
+import { Stk_assignmentsstk_role } from "../../generated/models/Stk_assignmentsModel";
+import { Stk_countlinesstk_category, Stk_countlinesstk_reason, Stk_countlinesstk_role } from "../../generated/models/Stk_countlinesModel";
 import { Stk_countsheetsstk_status } from "../../generated/models/Stk_countsheetsModel";
 import { Stk_issuesstk_category, Stk_issuesstk_status } from "../../generated/models/Stk_issuesModel";
 import { Stk_recountsstk_status } from "../../generated/models/Stk_recountsModel";
@@ -88,14 +89,16 @@ const s = {
   stockTakeId: "",
   /** My active assignments (one per warehouse); the first is the fallback for counts elsewhere. */
   assignments: [] as { id: string; siteId: string }[],
+  /** 100% (zero-out) only: this counter's crew, so every count line they make is tagged with it. */
+  role: undefined as "dispatch" | "receive" | undefined,
   /** assignment id → my count sheet for it */
-  sheetId: new Map<string, string>(),
+  sheetId: new Map<string, Promise<string>>(),
   siteId: new Map<SiteCode, string>(),
   siteCode: new Map<string, SiteCode>(),
   packId: new Map<string, string>(),
   packCode: new Map<string, string>(),
   /** `${site}|${stack}` → stk_stack id */
-  stackId: new Map<string, string>(),
+  stackId: new Map<string, Promise<string>>(),
   stackKey: new Map<string, { site: SiteCode; name: string }>(),
   /** XBS line id per lot: `${site}|${zone}|${batch}` (zone empty at third parties), and per batch as a fallback. */
   lotLine: new Map<string, string>(),
@@ -198,7 +201,7 @@ async function load(): Promise<CounterData> {
   const assignmentRows = await all(
     (o) => Stk_assignmentsService.getAll(o),
     {
-      select: ["stk_assignmentid", "stk_name", "stk_rows", "stk_sections", "_stk_site_value"],
+      select: ["stk_assignmentid", "stk_name", "stk_rows", "stk_sections", "stk_role", "_stk_site_value"],
       filter: `_stk_stocktake_value eq ${s.stockTakeId} and _stk_counter_value eq ${s.me} and statecode eq 0`,
     },
     "find your assignment",
@@ -292,11 +295,13 @@ async function load(): Promise<CounterData> {
         : (a.stk_rows ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       // "Ibero rows A, B and G" · "AGL" (a third-party site is counted whole)
       const where = sections.length ? sectionsWords(sections, site) : rows.length ? `rows ${rows.join(" and ")}` : "";
-      return { id: a.stk_assignmentid, siteId: a._stk_site_value!, site, rows, sections, label: `${shortOf(site)} ${where}`.trim() };
+      const role = label(Stk_assignmentsstk_role, a.stk_role)?.toLowerCase() as "dispatch" | "receive" | undefined;
+      return { id: a.stk_assignmentid, siteId: a._stk_site_value!, site, rows, sections, label: `${shortOf(site)} ${where}`.trim(), role };
     })
     // Export Warehouse, then Mill Export, then third parties.
     .sort((a, b) => Number(!hasLayout(a.site)) - Number(!hasLayout(b.site)) || Number(a.site !== "IBR") - Number(b.site !== "IBR") || a.site.localeCompare(b.site));
   s.assignments = assignments.map((a) => ({ id: a.id, siteId: a.siteId }));
+  s.role = assignments.find((a) => a.role)?.role;
   const reference: Reference = {
     stockTake: {
       id: s.stockTakeId,
@@ -309,7 +314,7 @@ async function load(): Promise<CounterData> {
     sites,
     packTypes,
     lines,
-    assignments: assignments.map(({ site, rows, sections, label }) => ({ site, rows, sections, label })),
+    assignments: assignments.map(({ site, rows, sections, label, role }) => ({ site, rows, sections, label, role })),
   };
 
   /* working state */
@@ -320,7 +325,7 @@ async function load(): Promise<CounterData> {
   );
   for (const a of s.assignments) {
     const mine = sheets.find((x) => x._stk_assignment_value === a.id && x._createdby_value === s.me);
-    if (mine) s.sheetId.set(a.id, mine.stk_countsheetid);
+    if (mine) s.sheetId.set(a.id, Promise.resolve(mine.stk_countsheetid));
   }
 
   const stacks = await all(
@@ -330,7 +335,7 @@ async function load(): Promise<CounterData> {
   );
   for (const st of stacks) {
     const site = s.siteCode.get(st._stk_site_value!)!;
-    s.stackId.set(`${site}|${st.stk_name}`, st.stk_stackid);
+    s.stackId.set(`${site}|${st.stk_name}`, Promise.resolve(st.stk_stackid));
     s.stackKey.set(st.stk_stackid, { site, name: st.stk_name });
   }
 
@@ -344,7 +349,7 @@ async function load(): Promise<CounterData> {
                 select: [
                   "stk_countlineid", "stk_clientid", "_stk_site_value", "_stk_stack_value", "stk_batch", "stk_outturn", "stk_grade", "stk_category",
                   "_stk_packtype_value", "stk_bags", "stk_pocketbags", "stk_pocketkg", "stk_reason", "stk_note", "stk_isfound", "stk_isother",
-                  "stk_reference", "_stk_recount_value", "stk_countedon", "_createdby_value",
+                  "stk_reference", "_stk_recount_value", "stk_countedon", "_createdby_value", "stk_role",
                 ],
                 filter: orFilter("_stk_countsheet_value", ids),
               },
@@ -404,9 +409,11 @@ async function load(): Promise<CounterData> {
       other: c.stk_isother || undefined,
       reference: c.stk_reference ?? undefined,
       recount: recountName,
+      role: label(Stk_countlinesstk_role, c.stk_role)?.toLowerCase() as "dispatch" | "receive" | undefined,
       hasPhoto: withPhoto.has(c.stk_countlineid) || undefined,
     };
   });
+
 
   const stackStates: Record<string, StackState> = {};
   const tpStacks: Record<string, TpStack[]> = {};
@@ -468,75 +475,88 @@ function chunks<T>(xs: T[], n: number) {
 /* ---------- writes ---------- */
 
 /** My count sheet for this site's assignment (or my first one, if I count somewhere else) — created on first use. */
-async function ensureSheet(site: SiteCode): Promise<string> {
+function ensureSheet(site: SiteCode): Promise<string> {
   const a = s.assignments.find((x) => x.siteId === s.siteId.get(site)) ?? s.assignments[0];
-  const known = s.sheetId.get(a.id);
-  if (known) return known;
+  const cached = s.sheetId.get(a.id);
+  if (cached) return cached;
   // Reuse the sheet already open for this assignment. This makes the app robust when a create reply
-  // comes back without an id (seen on heavily-loaded environments) and after a restart, so we never
-  // pile up empty sheets or lose the id the next write needs.
+  // comes back without an id (seen on heavily-loaded environments) and after a restart.
   const open = code(Stk_countsheetsstk_status, "In progress");
   const find = async () =>
     (await all((o) => Stk_countsheetsService.getAll(o), { select: ["stk_countsheetid"], filter: `_stk_assignment_value eq ${a.id} and stk_status eq ${open}`, orderBy: ["createdon asc"], top: 1 }, "find your count sheet"))[0]?.stk_countsheetid;
-  let id = await find();
-  if (!id) {
-    try {
-      id = unwrap(
-        await Stk_countsheetsService.create({
-          stk_name: `CS-${Date.now().toString(36).toUpperCase()}`,
-          statecode: 0,
-          stk_status: open,
-          "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
-          "stk_assignment@odata.bind": bind("stk_assignments", a.id),
-          "stk_site@odata.bind": bind("stk_sites", a.siteId),
-        } as never),
-        "start your count sheet",
-      ).stk_countsheetid;
-    } catch (e) {
-      id = await find(); // the row may have landed despite a flaky reply
-      if (!id) throw e;
+  const make = async () => {
+    let id = await find();
+    if (!id) {
+      try {
+        id = unwrap(
+          await Stk_countsheetsService.create({
+            stk_name: `CS-${Date.now().toString(36).toUpperCase()}`,
+            statecode: 0,
+            stk_status: open,
+            "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
+            "stk_assignment@odata.bind": bind("stk_assignments", a.id),
+            "stk_site@odata.bind": bind("stk_sites", a.siteId),
+          } as never),
+          "start your count sheet",
+        ).stk_countsheetid;
+      } catch (e) {
+        id = await find(); // the row may have landed despite a flaky reply
+        if (!id) throw e;
+      }
+      id = id ?? (await find()); // created, but the id didn't come back
     }
-    id = id ?? (await find()); // created, but the id didn't come back
-  }
-  if (!id) throw new Error("the count sheet was created but its id didn't come back");
-  s.sheetId.set(a.id, id);
-  return id;
+    if (!id) throw new Error("the count sheet was created but its id didn't come back");
+    return id;
+  };
+  // Cache the in-flight promise (a per-assignment mutex) BEFORE awaiting, so concurrent saves share
+  // one create and never pile up empty "In progress" sheets. Drop it on failure so a later write retries.
+  const p = make();
+  s.sheetId.set(a.id, p);
+  p.catch(() => s.sheetId.delete(a.id));
+  return p;
 }
 
 /** The stack row for a site + stack name — created on first use. */
-async function ensureStack(site: SiteCode, name: string, landmark?: string): Promise<string> {
+function ensureStack(site: SiteCode, name: string, landmark?: string): Promise<string> {
   const k = `${site}|${name}`;
-  const known = s.stackId.get(k);
-  if (known) return known;
-  const sheet = await ensureSheet(site);
-  // Reuse the stack of this name already on this sheet — same robustness as the sheet above.
-  const find = async () =>
-    (await all((o) => Stk_stacksService.getAll(o), { select: ["stk_stackid"], filter: `stk_name eq ${quote(name)} and _stk_countsheet_value eq ${sheet}`, orderBy: ["createdon asc"], top: 1 }, "find the stack"))[0]?.stk_stackid;
-  let id = await find();
-  if (!id) {
-    try {
-      id = unwrap(
-        await Stk_stacksService.create({
-          stk_name: name,
-          statecode: 0,
-          stk_status: code(Stk_stacksstk_status, "In progress"),
-          stk_landmark: landmark,
-          "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
-          "stk_site@odata.bind": bind("stk_sites", s.siteId.get(site)!),
-          "stk_countsheet@odata.bind": bind("stk_countsheets", sheet),
-        } as never),
-        `record stack ${name}`,
-      ).stk_stackid;
-    } catch (e) {
-      id = await find();
-      if (!id) throw e;
+  const cached = s.stackId.get(k);
+  if (cached) return cached;
+  const make = async () => {
+    const sheet = await ensureSheet(site);
+    // Reuse the stack of this name already on this sheet — same robustness as the sheet above.
+    const find = async () =>
+      (await all((o) => Stk_stacksService.getAll(o), { select: ["stk_stackid"], filter: `stk_name eq ${quote(name)} and _stk_countsheet_value eq ${sheet}`, orderBy: ["createdon asc"], top: 1 }, "find the stack"))[0]?.stk_stackid;
+    let id = await find();
+    if (!id) {
+      try {
+        id = unwrap(
+          await Stk_stacksService.create({
+            stk_name: name,
+            statecode: 0,
+            stk_status: code(Stk_stacksstk_status, "In progress"),
+            stk_landmark: landmark,
+            "stk_stocktake@odata.bind": bind("stk_stocktakes", s.stockTakeId),
+            "stk_site@odata.bind": bind("stk_sites", s.siteId.get(site)!),
+            "stk_countsheet@odata.bind": bind("stk_countsheets", sheet),
+          } as never),
+          `record stack ${name}`,
+        ).stk_stackid;
+      } catch (e) {
+        id = await find();
+        if (!id) throw e;
+      }
+      id = id ?? (await find());
     }
-    id = id ?? (await find());
-  }
-  if (!id) throw new Error(`stack ${name} was created but its id didn't come back`);
-  s.stackId.set(k, id);
-  s.stackKey.set(id, { site, name });
-  return id;
+    if (!id) throw new Error(`stack ${name} was created but its id didn't come back`);
+    s.stackKey.set(id, { site, name });
+    return id;
+  };
+  // Cache the in-flight promise (a per-stack mutex) BEFORE awaiting, so concurrent saves share one
+  // create and never pile up duplicate stacks. Drop it on failure so a later write retries.
+  const p = make();
+  s.stackId.set(k, p);
+  p.catch(() => s.stackId.delete(k));
+  return p;
 }
 
 /* ---------- photos (Dataverse Notes on the count line / problem report) ---------- */
@@ -597,6 +617,8 @@ async function saveCount(e: CountEntry) {
     stk_isother: !!e.other,
     stk_isblind: !!e.recount,
     stk_reference: e.reference ?? null,
+    // 100% (zero-out): tag every count with the counter's crew (Dispatch 614500000 / Receive 614500001).
+    stk_role: s.role === "dispatch" ? 614500000 : s.role === "receive" ? 614500001 : null,
     stk_countedon: new Date().toISOString(),
     "stk_countsheet@odata.bind": bind("stk_countsheets", sheet),
     "stk_stack@odata.bind": bind("stk_stacks", stack),

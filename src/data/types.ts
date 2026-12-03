@@ -105,6 +105,8 @@ export interface Assignment {
   /** Ibero sections from the Hub's allocation, e.g. ["D1-7", "C/D"] (see shared/sections.ts). Empty = whole rows. */
   sections: string[];
   label: string;
+  /** 100% (zero-out) stock take only: which half of the paired count this counter does. Undefined on Monthly/Ad hoc. */
+  role?: "dispatch" | "receive";
 }
 
 /** A recount asked for by the supervisor when a count sheet was rejected or a variance needs checking. */

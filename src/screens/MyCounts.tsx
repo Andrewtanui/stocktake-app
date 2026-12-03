@@ -1,6 +1,6 @@
 import { CloudOff } from "lucide-react";
 import { useNav } from "../App";
-import { STOCK_TAKE, site } from "../data/repository";
+import { STOCK_TAKE, myRole, site } from "../data/repository";
 import { useStore } from "../data/store";
 import type { SiteCode, StackStatus } from "../data/types";
 import { Code, Notice, PageHead, Pill, Row, Section, StatusIcon } from "../ui/kit";
@@ -15,7 +15,10 @@ const STATE: Record<string, { icon: StackStatus }> = {
 export default function MyCounts() {
   const go = useNav();
   const store = useStore();
-  const mine = store.counts.filter((c) => c.by === store.me);
+  // On a 100% take, show only counts from this counter's crew — a receiver sees their receive counts,
+  // a dispatcher their dispatch counts. (Monthly/ad-hoc counts have no crew, so all are shown.)
+  const role = myRole();
+  const mine = store.counts.filter((c) => c.by === store.me && (!role || c.role === role));
   const stacks = [...new Map(mine.map((c) => [`${c.site}|${c.stack}`, { site: c.site, stack: c.stack }])).values()].reverse();
   const groups = [
     { title: "Needs you", keys: ["rejected", "progress"] },
@@ -64,7 +67,7 @@ export default function MyCounts() {
                       </Pill>
                     ) : undefined
                   }
-                  onClick={() => go({ tab: "count", view: "stack", site: code, stack })}
+                  onClick={() => go(role === "receive" ? { tab: "count", view: "recvloc", site: code, stack } : { tab: "count", view: "stack", site: code, stack })}
                 />
               );
             })}

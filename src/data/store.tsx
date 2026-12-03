@@ -5,7 +5,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { kgOf, unitsOf } from "./calc";
-import { bayOf, isMyStack, setReference } from "./repository";
+import { bayOf, isMyStack, myRole, setReference } from "./repository";
 import { EMPTY_STACK, getSource, type CountEntry, type CounterData, type DataSource, type StackState, type TpStack } from "./source";
 import type { Issue, SiteCode, StackStatus } from "./types";
 import { LoadError, Splash } from "../ui/Splash";
@@ -147,7 +147,9 @@ function useStoreState(me: string, source: DataSource, data: CounterData) {
       // corrects the zone): the same row is updated rather than a second one created. Otherwise match
       // by site+stack+batch as before.
       const existing = e.id ? counts.find((c) => c.id === e.id) : counts.find((c) => lineKey(c) === lineKey({ ...e, by: me }));
-      const full: CountEntry = { ...e, id: e.id ?? existing?.id ?? newId(), by: me, at: now(), synced: online, hasPhoto: !!e.photo || existing?.hasPhoto };
+      // 100% (zero-out): carry the counter's crew on the local record too, so the dataverse source's
+      // role tag is mirrored (a receiver's counts read back as role=receive without a reload).
+      const full: CountEntry = { ...e, id: e.id ?? existing?.id ?? newId(), by: me, at: now(), synced: online, role: e.role ?? myRole(), hasPhoto: !!e.photo || existing?.hasPhoto };
       setCounts((cs) => [...cs.filter((c) => c.id !== full.id), full]);
       if (online) persist(source.saveCount(full), e.outturn, () => markSynced(full.id, false));
       if (e.recount) {
@@ -178,7 +180,8 @@ function useStoreState(me: string, source: DataSource, data: CounterData) {
     },
     /** Submit every stack the counter has in a bay (counts land at the zones they entered). */
     submitBay(site: SiteCode, bay: string, comment: string) {
-      const zones = [...new Set(counts.filter((c) => c.site === site && bayOf(c.stack) === bay).map((c) => c.stack))];
+      // Only this counter's own stacks — never submit another counter's stacks that happen to sit in this bay.
+      const zones = [...new Set(counts.filter((c) => c.site === site && bayOf(c.stack) === bay && c.by === me).map((c) => c.stack))];
       for (const z of zones) {
         const k = key(site, z);
         const before = stacks[k];
