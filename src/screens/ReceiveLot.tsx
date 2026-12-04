@@ -124,4 +124,4 @@ export default function ReceiveLot({ site: code, stack, outturn, batch }: { site
     </div>
   );
 }
-  
+  ``
