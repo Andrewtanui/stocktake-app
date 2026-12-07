@@ -143,4 +143,7 @@ export interface Issue {
   /** Photo sent with the report (only while sending). */
   photo?: import("./photo").Photo;
   hasPhoto?: boolean;
+  /** "Lot not on the list": the lot the counter found, so a supervisor can sort it and add it to the
+   * physical count. Empty for every other report category. */
+  lot?: { outturn: string; grade: string; location: string; bags: number; pocketKg: number };
 }

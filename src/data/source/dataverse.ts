@@ -713,6 +713,14 @@ async function addIssue(i: Issue) {
       stk_description: i.text,
       stk_status: code(Stk_issuesstk_status, "Open"),
       "stk_site@odata.bind": bind("stk_sites", s.siteId.get(i.site)!),
+      ...(i.lot && {
+        stk_outturn: i.lot.outturn,
+        stk_grade: i.lot.grade,
+        stk_location: i.lot.location,
+        stk_bags: i.lot.bags,
+        stk_pocketkg: i.lot.pocketKg,
+        stk_addedtocount: false,
+      }),
     } as never),
     "send your report",
   );
